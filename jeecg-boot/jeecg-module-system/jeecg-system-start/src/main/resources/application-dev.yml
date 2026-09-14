@@ -1,5 +1,5 @@
 server:
-  port: 8080
+  port: 5090
   tomcat:
     max-swallow-size: -1
   servlet:
@@ -18,7 +18,7 @@ management:
 spring:
   flyway:
     # 是否启用flyway
-    enabled: true
+    enabled: false
     # 迁移sql脚本存放路径
     locations: classpath:flyway/sql/mysql
     # 是否关闭要清除已有库下的表功能,生产环境必须为true,否则会删库，非常重要！！！
@@ -144,9 +144,9 @@ spring:
           slow-sql-millis: 5000
       datasource:
         master:
-          url: jdbc:mysql://127.0.0.1:3306/jeecg-boot?characterEncoding=UTF-8&useUnicode=true&useSSL=false&tinyInt1isBit=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai
-          username: root
-          password: root
+          url: jdbc:mysql://39.108.227.95:3306/jeecg-boot?characterEncoding=UTF-8&useUnicode=true&useSSL=false&tinyInt1isBit=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai
+          username: jeecg_boot
+          password: dfy1DyAPOhESK3ssV9E9q&
           driver-class-name: com.mysql.cj.jdbc.Driver
 #        # shardingjdbc数据源
 #        sharding-db:
@@ -155,10 +155,10 @@ spring:
   #redis 配置
   data:
     redis:
-      database: 0
-      host: 127.0.0.1
+      database: 3
+      host: r-wz9fmp8o3b12zb12fqpd.redis.rds.aliyuncs.com
       port: 6379
-      password:
+      password: Ushfy%xsDgw$sdw
 #mybatis plus 设置
 mybatis-plus:
   mapper-locations: classpath*:org/jeecg/**/xml/*Mapper.xml
@@ -184,9 +184,9 @@ jeecg:
   # AI集成
   ai-chat:
     enabled: true
-    model: deepseek-v4-pro
-    apiKey: ??
-    apiHost: https://api.deepseek.com/v1
+    model: Qwen3.8-Max
+    apiKey: sk-f23b89109c944bec946a6ffe22549a9d
+    apiHost: https://dashscope.aliyuncs.com/api/v1/services/
     timeout: 60
     skills-dir:
     skills-shell-dir:
@@ -212,7 +212,7 @@ jeecg:
       provider: QWEN
       # 目前只支持 wan2.5-i2i-preview和wanx2.1-imageedit模型
       model: wan2.5-i2i-preview
-      apiKey: sk-??
+      apiKey: sk-f23b89109c944bec946a6ffe22549a9d
       apiHost: https://dashscope.aliyuncs.com/api/v1/
       timeout: 60
     # AI语音 目前只支持智普 glm-tts
@@ -238,8 +238,8 @@ jeecg:
     # 默认向量模型
     ai-model-embed:
       provider: QWEN
-      model: text-embedding-v1
-      apiKey: sk-??
+      model: Qwen3.8-Max
+      apiKey: sk-f23b89109c944bec946a6ffe22549a9d
       apiHost: https://dashscope.aliyuncs.com/api/v1/services/
       timeout: 60
   # AIRag向量库
@@ -286,9 +286,9 @@ jeecg:
     app: http://localhost:8051
   path:
     #文件上传根目录 设置
-    upload: /opt/upFiles
+    upload: ${user.home}/JeecgBoot/upFiles
     #webapp文件路径
-    webapp: /opt/webapp
+    webapp: ${user.home}/JeecgBoot/webapp
   shiro:
     excludeUrls: /test/jeecgDemo/demo3,/test/jeecgDemo/redisDemo/**,/bigscreen/category/**,/bigscreen/visual/**,/bigscreen/map/**,/jmreport/bigscreen2/**
   # 短信发送方式 aliyun阿里云短信 tencent腾讯云短信
