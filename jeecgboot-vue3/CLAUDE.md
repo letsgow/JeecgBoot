@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-JeecgBoot Vue3 frontend — an enterprise low-code platform built with Vue 3 + Vite 6 + Ant Design Vue 4 + TypeScript. Uses pnpm as package manager. Node 18 or 20+ required (`engines: "^18 || >=20"`).
+JeecgBoot Vue3 AI application frontend built with Vue 3, Vite 8, Ant Design Vue 4, and TypeScript. Uses pnpm as package manager. Node 18 or 20+ required (`engines: "^18 || >=20"`).
 
 ## Common Commands
 
@@ -12,7 +12,6 @@ JeecgBoot Vue3 frontend — an enterprise low-code platform built with Vue 3 + V
 pnpm dev              # Start dev server (port 3100, mock enabled)
 pnpm build            # Production build (output: dist/)
 pnpm build:docker     # Docker production build
-pnpm build:dockercloud # Docker cloud production build
 pnpm build:report     # Build with bundle visualizer
 pnpm preview          # Build + preview
 
@@ -42,7 +41,7 @@ The `/@/` prefix (with leading slash) is the project's conventional alias — pr
 
 ### Bootstrap Sequence (src/main.ts)
 
-`createApp` → createRouter → setupStore (pinia) → setupProps → i18n → initAppConfigStore → registerPackages (@jeecg/online) → registerGlobComp (core Ant Design components) → SSO login → registerSuper (dynamic module discovery) → setupRouter → guards → directives → error handler → registerThirdComp (vxe-table, emoji, dayjs) → setupElectron → router.isReady() → mount
+`createApp` → createRouter → setupStore (pinia) → setupProps → i18n → initAppConfigStore → registerPackages (`@jeecg/aiflow`) → registerGlobComp → SSO login → registerSuper (AI module discovery) → setupRouter → guards → directives → error handler → registerThirdComp → setupElectron → router.isReady() → mount
 
 ### Routing & Permissions
 
@@ -93,7 +92,7 @@ Three icon approaches:
 
 ### External Packages
 
-- `@jeecg/online` and `@jeecg/aiflow` are external monorepo packages excluded from Vite optimizeDeps (CJS compatibility issues)
+- `@jeecg/aiflow` is an external package excluded from Vite optimizeDeps for compatibility.
 - Registered via `registerPackages(app)` in main.ts
 
 ### Performance Optimization Patterns
@@ -129,7 +128,6 @@ Three icon approaches:
 - `.env.development` — mock enabled, proxy to `localhost:8080/jeecg-boot`
 - `.env.production` — mock disabled, gzip compression
 - `.env.docker` — Docker production build config
-- `.env.dockercloud` — Docker cloud production build config
 - `.env.prod_electron` — Electron production build config
 - `VITE_GLOB_*` vars are injected at runtime via `dist/_app.config.js` (changeable post-build)
 

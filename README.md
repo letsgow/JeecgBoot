@@ -3,6 +3,8 @@
 JeecgBoot AI低代码平台
 ===============
 
+> 本仓库已经精简为 AI 应用单体版本；上游介绍中的微服务、Online 低代码和示例能力不再全部适用。当前边界与开发入口见 [AI 单体精简版开发说明](SLIMMED_ARCHITECTURE.md)。
+
 当前最新版本： 3.9.5（2026-08-27） 
 
 
@@ -73,12 +75,10 @@ JeecgBoot低代码平台兼容所有J2EE项目开发，支持信创国产化，�
 
 | 项目 | 说明 |
 |------|------|
-| `jeecg-boot` | 后端 SpringBoot4 源码（Shiro+Mybatis+SpringCloudAlibaba，支持单体/微服务切换） |
+| `jeecg-boot` | 后端 SpringBoot4 单体源码（Shiro、MyBatis-Plus、AI/RAG） |
 | `jeecgboot-vue3` | 前端 Vue3+TS 源码（vue3+vite8+ts 最新技术栈） |
 | `jeecg-uniapp` | [APP 开发框架，一套代码多端适配，支持 APP、小程序、H5、鸿蒙](https://github.com/jeecgboot/JeecgUniapp) |
-| `jeecg-boot-starter` | [jeecg-boot 对应的底层封装 starter](https://github.com/jeecgboot/jeecg-boot-starter)：微服务启动、xxljob、分布式锁、RabbitMQ、分布式事务、ShardingSphere 分库分表等 |
-
-- 参考 [文档](https://help.jeecg.com/ui/2dev/mini) 可以删除不需要的demo，制作一个精简版本
+| `jeecg-boot-starter` | [jeecg-boot 对应的底层封装 starter](https://github.com/jeecgboot/jeecg-boot-starter) |
 
 
 
@@ -584,4 +584,3 @@ JeecgBoot 基于 [Apache License 2.0](./LICENSE) 开源协议发布，在使用�
    在遵守 Apache License 2.0 的前提下，我们真诚恳请基于本软件的衍生作品避免直接复刻、冒充 JeecgBoot 官方版本，或以与 JeecgBoot 高度相似的名称/品牌对外发布。
 
 凡下载、复制、安装或以任何方式使用本软件的行为，即视为已阅读、理解并同意上述免责声明。
-

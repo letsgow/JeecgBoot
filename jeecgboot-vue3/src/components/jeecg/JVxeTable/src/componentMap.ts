@@ -18,8 +18,6 @@ import JVxeProgressCell from './components/cells/JVxeProgressCell.vue';
 import JVxeTextareaCell from './components/cells/JVxeTextareaCell.vue';
 // import JVxeDepartSelectCell from './components/cells/JVxeDepartSelectCell.vue'
 // import JVxeUserSelectCell from './components/cells/JVxeUserSelectCell.vue'
-import JVxeTreeSelectCell from './components/cells/JVxeTreeSelectCell.vue';
-import JVxeCategorySelectCell from './components/cells/JVxeCategorySelectCell.vue';
 
 // 代码逻辑说明: 【issues/860】生成的一对多代码，热更新之后点击新增卡死[暂时先解决]
 const JVxeComponents = 'JVxeComponents__';
@@ -88,10 +86,6 @@ export function definedComponent() {
 
   // addComponent(JVxeTypes.departSelect, JVxeDepartSelectCell)
   // addComponent(JVxeTypes.userSelect, JVxeUserSelectCell)
-  // update-begin--author:liaozhiyang---date:20260413---for:【issues/7633】online子表支持分类字典树，自定义树
-  addComponent(JVxeTypes.treeSelect, JVxeTreeSelectCell);
-  addComponent(JVxeTypes.catTreeSelect, JVxeCategorySelectCell);
-  // update-end--author:liaozhiyang---date:20260413---for:【issues/7633】online子表支持分类字典树，自定义树
 }
 
 export { componentMap, clearComponent } from './componentMapStore';

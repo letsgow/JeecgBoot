@@ -35,12 +35,6 @@
 		<java.version>17</java.version>
 		<project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
 
-		<!-- 微服务 -->
-		<spring-cloud.version>2025.1.2</spring-cloud.version>
-        <spring-cloud-alibaba.version>2025.1.0.0</spring-cloud-alibaba.version>
-		<alibaba.nacos.version>3.2.2</alibaba.nacos.version>
-
-		<xxl-job-core.version>3.4.2</xxl-job-core.version>
         <fastjson.version>2.0.58</fastjson.version>
         <aviator.version>5.2.6</aviator.version>
 		<pegdown.version>1.6.0</pegdown.version>
@@ -77,7 +71,6 @@
 		<shiro.version>3.0.0</shiro.version>
 		<shiro-redis.version>4.1.0</shiro-redis.version>
 		<java-jwt.version>4.5.0</java-jwt.version>
-		<codegenerate.version>1.6.0</codegenerate.version>
 		<minio.version>9.0.3</minio.version>
 		<justauth-spring-boot-starter.version>1.4.0</justauth-spring-boot-starter.version>
 		<dom4j.version>1.6.1</dom4j.version>
@@ -113,16 +106,6 @@
 			<id>jeecg-snapshots</id>
 			<name>jeecg-snapshots Repository</name>
 			<url>https://oss.sonatype.org/content/repositories/snapshots</url>
-			<releases>
-				<enabled>false</enabled>
-			</releases>
-			<snapshots>
-				<enabled>true</enabled>
-			</snapshots>
-		</repository>
-		<repository>
-			<id>github</id>
-			<url>https://maven.pkg.github.com/alibaba/spring-cloud-alibaba</url>
 			<releases>
 				<enabled>false</enabled>
 			</releases>
@@ -176,23 +159,6 @@
 
 	<dependencyManagement>
 		<dependencies>
-			<!-- spring-cloud-->
-			<dependency>
-				<groupId>org.springframework.cloud</groupId>
-				<artifactId>spring-cloud-dependencies</artifactId>
-                <version>${spring-cloud.version}</version>
-				<type>pom</type>
-				<scope>import</scope>
-			</dependency>
-			<!-- spring-cloud-alibaba -->
-			<dependency>
-				<groupId>com.alibaba.cloud</groupId>
-				<artifactId>spring-cloud-alibaba-dependencies</artifactId>
-                <version>${spring-cloud-alibaba.version}</version>
-				<type>pom</type>
-				<scope>import</scope>
-			</dependency>
-
 			<!-- system 模块-->
 			<dependency>
 				<groupId>org.jeecgframework.boot3</groupId>
@@ -218,26 +184,6 @@
 				<artifactId>jeecg-system-local-api</artifactId>
 				<version>${jeecgboot.version}</version>
 			</dependency>
-			<!-- system 微服务 api -->
-			<dependency>
-				<groupId>org.jeecgframework.boot3</groupId>
-				<artifactId>jeecg-system-cloud-api</artifactId>
-				<version>${jeecgboot.version}</version>
-			</dependency>
-
-            <!--微服务启动依赖-->
-            <dependency>
-                <groupId>org.jeecgframework.boot3</groupId>
-                <artifactId>jeecg-boot-starter-cloud</artifactId>
-                <version>${jeecg-starter.version}</version>
-            </dependency>
-			<!--xxl-job定时任务-->
-			<dependency>
-				<groupId>org.jeecgframework.boot3</groupId>
-				<artifactId>jeecg-boot-starter-job</artifactId>
-				<version>${jeecg-starter.version}</version>
-			</dependency>
-	
 			<!--redis分布式锁-->
 			<dependency>
 				<groupId>org.jeecgframework.boot3</groupId>
@@ -256,35 +202,6 @@
 					</exclusion>
 				</exclusions>
 			</dependency>
-			<!--rabbitmq消息队列-->
-			<dependency>
-				<groupId>org.jeecgframework.boot3</groupId>
-				<artifactId>jeecg-boot-starter-sentinel</artifactId>
-				<version>${jeecg-starter.version}</version>
-			</dependency>
-			<!--rocketmq-->
-			<dependency>
-				<groupId>org.jeecgframework.boot3</groupId>
-				<artifactId>jeecg-boot-starter-rocketmq</artifactId>
-				<version>${jeecg-starter.version}</version>
-			</dependency>
-			<!-- seata分布式事务 -->
-			<dependency>
-				<groupId>org.jeecgframework.boot3</groupId>
-				<artifactId>jeecg-boot-starter-seata</artifactId>
-				<version>${jeecg-starter.version}</version>
-			</dependency>
-			<!--分库分表shardingsphere-->
-			<dependency>
-				<groupId>org.jeecgframework.boot3</groupId>
-				<artifactId>jeecg-boot-starter-shardingsphere</artifactId>
-				<version>${jeecg-starter.version}</version>
-			</dependency>
-			<dependency>
-				<groupId>org.jeecgframework.boot3</groupId>
-				<artifactId>jeecg-boot-starter-shardingsphere-nacos</artifactId>
-				<version>${jeecg-starter.version}</version>
-			</dependency>
 			<dependency>
 				<groupId>org.hibernate</groupId>
 				<artifactId>hibernate-core</artifactId>
@@ -296,11 +213,6 @@
 					</exclusion>
 				</exclusions>
 			</dependency>
-            <dependency>
-                <groupId>org.jeecgframework.boot3</groupId>
-				<artifactId>jeecg-online</artifactId>
-				<version>3.9.5-beta</version>
-            </dependency>
 			<!--mongon db-->
 			<dependency>
 				<groupId>org.jeecgframework.boot3</groupId>
@@ -716,46 +628,14 @@
             <properties>
                 <!--当前环境-->
                 <profile.name>dev</profile.name>
-                <!--Nacos服务地址-->
-                <config.server-addr>jeecg-boot-nacos:8848</config.server-addr>
-				<!--Nacos配置中心命名空间,用于支持多环境.这里必须使用ID，不能使用名称,默认为空-->
-				<config.namespace></config.namespace>
-				<!--Nacos配置分组名称-->
-				<config.group>DEFAULT_GROUP</config.group>
-				<!--Nacos用户名-->
-				<config.username></config.username>
-				<!--Nacos密码-->
-				<config.password></config.password>
             </properties>
         </profile>
-		<!-- 测试Nacos开启鉴权、设置分组和命名空间
-		<profile>
-			<id>dev</id>
-			<properties>
-				<profile.name>dev</profile.name>
-				<config.server-addr>jeecg-boot-nacos:8848</config.server-addr>
-				<config.namespace>ac14ab82-51f8-4f0c-aa5b-25fb8384bfb6</config.namespace>
-				<config.group>JEECGDEV_GROUP</config.group>
-				<config.username>nacos</config.username>
-				<config.password>nacos</config.password>
-			</properties>
-		</profile> -->
         <!-- 测试 -->
         <profile>
             <id>test</id>
             <properties>
                 <!--当前环境-->
                 <profile.name>test</profile.name>
-                <!--Nacos服务地址-->
-                <config.server-addr>jeecg-boot-nacos:8848</config.server-addr>
-				<!--Nacos配置中心命名空间,用于支持多环境.这里必须使用ID，不能使用名称,默认为空-->
-				<config.namespace></config.namespace>
-				<!--Nacos配置分组名称-->
-				<config.group>DEFAULT_GROUP</config.group>
-				<!--Nacos用户名-->
-				<config.username></config.username>
-				<!--Nacos密码-->
-				<config.password></config.password>
             </properties>
         </profile>
         <!-- docker打包用 -->
@@ -764,16 +644,6 @@
             <properties>
                 <!--当前环境-->
                 <profile.name>docker</profile.name>
-                <!--Nacos服务地址-->
-                <config.server-addr>jeecg-boot-nacos:8848</config.server-addr>
-                <!--Nacos配置中心命名空间,用于支持多环境.这里必须使用ID，不能使用名称,默认为空-->
-                <config.namespace></config.namespace>
-                <!--Nacos配置分组名称-->
-                <config.group>DEFAULT_GROUP</config.group>
-                <!--Nacos用户名-->
-                <config.username></config.username>
-                <!--Nacos密码-->
-                <config.password></config.password>
             </properties>
         </profile>
         <!-- 生产 -->
@@ -782,29 +652,7 @@
             <properties>
                 <!--当前环境-->
                 <profile.name>prod</profile.name>
-                <!--Nacos服务地址-->
-                <config.server-addr>jeecg-boot-nacos:8848</config.server-addr>
-				<!--Nacos配置中心命名空间,用于支持多环境.这里必须使用ID，不能使用名称,默认为空-->
-				<config.namespace></config.namespace>
-				<!--Nacos配置分组名称-->
-				<config.group>DEFAULT_GROUP</config.group>
-				<!--Nacos用户名-->
-				<config.username></config.username>
-				<!--Nacos密码-->
-				<config.password></config.password>
             </properties>
         </profile>
-		<!-- SpringCloud运行环境 -->
-		<profile>
-			<id>SpringCloud</id>
-			<activation>
-				<!--默认激活配置-->
-				<activeByDefault>true</activeByDefault>
-			</activation>
-			<modules>
-				<!-- 微服务模块 -->
-				<module>jeecg-server-cloud</module>
-			</modules>
-		</profile>
     </profiles>
 </project>

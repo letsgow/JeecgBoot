@@ -9,7 +9,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang.StringUtils;
 import org.jeecg.common.constant.CommonConstant;
 import org.jeecg.common.constant.DataBaseConstant;
-import org.jeecg.common.constant.ServiceNameConstants;
 import org.jeecg.common.constant.SymbolConstant;
 import org.jeecg.common.exception.JeecgBootException;
 import org.jeecg.common.util.filter.SsrfFileTypeFilter;
@@ -365,26 +364,14 @@ public class CommonUtils {
      * @return
      */
     public static String getBaseUrl(HttpServletRequest request) {
-        //1.【兼容】兼容微服务下的 base path-------
-        String xGatewayBasePath = request.getHeader(ServiceNameConstants.X_GATEWAY_BASE_PATH);
-        if(oConvertUtils.isNotEmpty(xGatewayBasePath)){
-            //update-begin---author:wangshuai ---date:20260616  for：【issues/9695】校验X_GATEWAY_BASE_PATH防止SSRF header注入-----------
-            String validated = validateGatewayBasePath(xGatewayBasePath);
-            if(validated != null){
-                log.info("x_gateway_base_path = {}", validated);
-                return validated;
-            }
-            log.warn("X_GATEWAY_BASE_PATH header 校验失败，已忽略: {}", xGatewayBasePath);
-            //update-end---author:wangshuai ---date:20260616  for：【issues/9695】校验X_GATEWAY_BASE_PATH防止SSRF header注入-----------
-        }
-        //2.【兼容】SSL认证之后，request.getScheme()获取不到https的问题
+        //【兼容】SSL认证之后，request.getScheme()获取不到https的问题
         // https://blog.csdn.net/weixin_34376986/article/details/89767950
         String scheme = request.getHeader(CommonConstant.X_FORWARDED_SCHEME);
         if(oConvertUtils.isEmpty(scheme)){
             scheme = request.getScheme();
         }
 
-        //3.常规操作
+        //常规操作
         String serverName = request.getServerName();
         int serverPort = request.getServerPort();
         String contextPath = request.getContextPath();
@@ -404,47 +391,6 @@ public class CommonUtils {
         return baseDomainPath;
     }
 
-    //update-begin---author:wangshuai ---date:20260616  for：【issues/9695】校验X_GATEWAY_BASE_PATH防止SSRF header注入-----------
-    /**
-     * 校验 X_GATEWAY_BASE_PATH 请求头：仅允许 http/https 协议，不允许 userInfo，
-     * 从解析后的 URI 组件重新拼接，防止注入特殊字符绕过。
-     * @return 校验通过返回安全的 baseUrl，否则返回 null
-     */
-    public static String validateGatewayBasePathForDomain(String headerValue) {
-        return validateGatewayBasePath(headerValue);
-    }
-
-    private static String validateGatewayBasePath(String headerValue) {
-        if (oConvertUtils.isEmpty(headerValue)) {
-            return null;
-        }
-        try {
-            java.net.URI uri = new java.net.URI(headerValue.trim());
-            String scheme = uri.getScheme();
-            if (scheme == null || (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme))) {
-                return null;
-            }
-            if (uri.getUserInfo() != null) {
-                return null;
-            }
-            String host = uri.getHost();
-            if (oConvertUtils.isEmpty(host)) {
-                return null;
-            }
-            StringBuilder sb = new StringBuilder();
-            sb.append(scheme.toLowerCase()).append("://").append(host);
-            if (uri.getPort() != -1) {
-                sb.append(":").append(uri.getPort());
-            }
-            if (uri.getPath() != null && !uri.getPath().isEmpty()) {
-                sb.append(uri.getPath());
-            }
-            return sb.toString();
-        } catch (Exception e) {
-            return null;
-        }
-    }
-    
     /**
      * 校验 URL 的 host 是否为内网地址（回环 / 局域网 / 链路本地），
      * 用于 OpenAPI 转发等服务端发起请求的场景，防止 SSRF 到公网。
@@ -468,8 +414,6 @@ public class CommonUtils {
             throw new JeecgBootException("OpenAPI baseUrl 校验失败: " + e.getMessage());
         }
     }
-    //update-end---author:wangshuai ---date:20260616  for：【issues/9695】校验X_GATEWAY_BASE_PATH防止SSRF header注入-----------
-
     /**
      * 递归合并 fastJSON 对象
      *

@@ -1,6 +1,8 @@
 JeecgBoot 低代码开发平台
 ===============
 
+> 当前仓库已裁剪为单体 AI 应用后端。微服务、Online 低代码和示例模块已经退出，完整边界见仓库根目录 `SLIMMED_ARCHITECTURE.md`；下方保留的上游产品介绍仅作历史参考。
+
 当前最新版本： 3.9.5（2026-08-27） 
 
 
@@ -18,7 +20,7 @@ JeecgBoot 低代码开发平台
 <h3 align="center">企业级AI低代码平台</h3>
 
 JeecgBoot 是一款基于BPM流程和代码生成的AI低代码平台，助力企业快速实现低代码开发和构建AI应用。
-采用前后端分离架构（Ant Design&Vue3，SpringBoot4，SpringCloud Alibaba，Mybatis-plus），强大代码生成器实现前后端一键生成，无需手写代码。
+采用前后端分离的单体架构（Ant Design Vue3、Spring Boot 4、MyBatis-Plus），保留 AI/RAG 与系统基础能力。
 平台引领AI低代码开发模式：AI生成→在线编码→代码生成→手工合并，解决Java项目80%重复工作，提升效率，节省成本，兼顾灵活性。
 具备强大且颗粒化的权限控制，支持按钮权限和数据权限设置，满足大型业务系统需求。功能涵盖在线表单、表单设计、流程设计、门户设计、报表与大屏设计、OA办公、AI应用、AI知识库、大模型管理、AI流程编排、AI聊天，支持ChatGPT、DeepSeek、Ollama等多种AI大模型。
 
@@ -256,27 +258,13 @@ JeecgBoot平台提供了一套完善的AI应用管理系统模块，是一套类
 项目结构
 ├─jeecg-boot-parent（父POM： 项目依赖、modules组织）
 │  ├─jeecg-boot-base-core（共通模块： 工具类、config、权限、查询过滤器、注解等）
-│  ├─jeecg-module-demo    示例代码
 │  ├─jeecg-module-system  System系统管理目录
 │  │  ├─jeecg-system-biz    System系统管理权限等功能
 │  │  ├─jeecg-system-start  System单体启动项目(8080）
 │  │  ├─jeecg-system-api    System系统管理模块对外api
-│  │  │  ├─jeecg-system-cloud-api   System模块对外提供的微服务接口
-│  │  │  ├─jeecg-system-local-api   System模块对外提供的单体接口
-│  ├─jeecg-server-cloud           --微服务模块
-     ├─jeecg-cloud-gateway       --微服务网关模块(9999)
-     ├─jeecg-cloud-nacos       --Nacos服务模块(服务:8848, 控制台:18080)
-     ├─jeecg-system-cloud-start  --System微服务启动项目(7001)
-     ├─jeecg-demo-cloud-start    --Demo微服务启动项目(7002)
-     ├─jeecg-visual
-        ├─jeecg-cloud-monitor       --微服务监控模块 (9111)
-        ├─jeecg-cloud-xxljob        --微服务xxljob定时任务服务端 (9080)
-        ├─jeecg-cloud-sentinel     --sentinel服务端 (9000)
-        ├─jeecg-cloud-test           -- 微服务测试示例（各种例子）
-           ├─jeecg-cloud-test-more         -- 微服务测试示例（feign、熔断降级、xxljob、分布式锁）
-           ├─jeecg-cloud-test-rabbitmq     -- 微服务测试示例（rabbitmq）
-           ├─jeecg-cloud-test-seata          -- 微服务测试示例（seata分布式事务）
-           ├─jeecg-cloud-test-shardingsphere    -- 微服务测试示例（分库分表）
+│  │  │  └─jeecg-system-local-api   System模块单体接口
+│  └─jeecg-boot-module
+│     └─jeecg-boot-module-airag     AI/RAG业务模块
 ```
 
 
@@ -284,8 +272,6 @@ JeecgBoot平台提供了一套完善的AI应用管理系统模块，是一套类
 
 #### 微服务架构图
 ![微服务架构图](https://jeecgos.oss-cn-beijing.aliyuncs.com/files/jeecgboot_springcloud2022.png "在这里输入图片标题")
-
-
 
 
 

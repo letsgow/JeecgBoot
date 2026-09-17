@@ -9,7 +9,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.jeecg.common.constant.DataBaseConstant;
 import org.jeecg.common.constant.SymbolConstant;
-import org.jeecgframework.codegenerate.generate.util.SimpleFormat;
 
 import java.io.StringWriter;
 import java.util.Map;
@@ -26,11 +25,6 @@ import java.util.regex.Pattern;
 public class FreemarkerParseFactory {
 
     private static final String ENCODE = "utf-8";
-    /**
-     * 参数格式化工具类
-     */
-    private static final String MINI_DAO_FORMAT = "DaoFormat";
-
     /**
      * 文件缓存
      */
@@ -95,13 +89,8 @@ public class FreemarkerParseFactory {
             log.debug(" minidao sql templdate : " + tplName);
             StringWriter swriter = new StringWriter();
             Template mytpl = TPL_CONFIG.getTemplate(tplName, ENCODE);
-            if (paras.containsKey(MINI_DAO_FORMAT)) {
-                throw new RuntimeException("DaoFormat 是 minidao 保留关键字，不允许使用 ，请更改参数定义！");
-            }
-            paras.put(MINI_DAO_FORMAT, new SimpleFormat());
             mytpl.process(paras, swriter);
             String sql = getSqlText(swriter.toString());
-            paras.remove(MINI_DAO_FORMAT);
             return sql;
         } catch (Exception e) {
             log.error(e.getMessage(), e.fillInStackTrace());
@@ -130,13 +119,8 @@ public class FreemarkerParseFactory {
                 stringTemplateLoader.putTemplate(sqlUnderline + tplContent.hashCode(), tplContent);
             }
             Template mytpl = SQL_CONFIG.getTemplate(sqlUnderline + tplContent.hashCode(), ENCODE);
-            if (paras.containsKey(MINI_DAO_FORMAT)) {
-                throw new RuntimeException("DaoFormat 是 minidao 保留关键字，不允许使用 ，请更改参数定义！");
-            }
-            paras.put(MINI_DAO_FORMAT, new SimpleFormat());
             mytpl.process(paras, swriter);
             String sql = getSqlText(swriter.toString(), keepSpace);
-            paras.remove(MINI_DAO_FORMAT);
             return sql;
         } catch (Exception e) {
             log.error(e.getMessage(), e.fillInStackTrace());

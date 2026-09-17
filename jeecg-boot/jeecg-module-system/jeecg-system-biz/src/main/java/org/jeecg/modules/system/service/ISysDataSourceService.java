@@ -29,6 +29,14 @@ public interface ISysDataSourceService extends IService<SysDataSource> {
      */
     Result editDataSource(SysDataSource sysDataSource);
 
+    /**
+     * 测试数据源连接，编辑场景密码留空时沿用已保存密码。
+     *
+     * @param sysDataSource 待测试的数据源配置
+     * @return 连接结果
+     */
+    Result<?> testConnection(SysDataSource sysDataSource);
+
 
     /**
      * 删除数据源
@@ -39,8 +47,7 @@ public interface ISysDataSourceService extends IService<SysDataSource> {
 
     /**
      * 【QQYUN-15337 多数据源】确保指定编码的数据源已注册到 baomidou 动态数据源池（已注册则跳过）。
-     * 用于在 push 数据源上下文前确保该数据源可用，主要给唯一性校验、复制等"未走 /online/cgform/api/** 请求"
-     * 但又需要操作 online 表单物理表的入口使用。
+     * 用于在 push 数据源上下文前确保该数据源可用，供字典等动态数据源查询入口使用。
      *
      * @param code sys_data_source.code
      */

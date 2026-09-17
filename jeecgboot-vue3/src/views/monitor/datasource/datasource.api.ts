@@ -7,7 +7,7 @@ enum Api {
   edit = '/sys/dataSource/edit',
   get = '/sys/dataSource/queryById',
   delete = '/sys/dataSource/delete',
-  testConnection = '/online/cgreport/api/testConnection',
+  testConnection = '/sys/dataSource/testConnection',
   deleteBatch = '/sys/dataSource/deleteBatch',
   exportXlsUrl = 'sys/dataSource/exportXls',
   importExcelUrl = 'sys/dataSource/importExcel',

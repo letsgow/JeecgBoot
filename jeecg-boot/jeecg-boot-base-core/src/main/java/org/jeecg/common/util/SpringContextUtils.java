@@ -4,7 +4,6 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
 import org.jeecg.common.constant.CommonConstant;
-import org.jeecg.common.constant.ServiceNameConstants;
 import org.springframework.beans.BeansException;
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.ApplicationContextAware;
@@ -59,18 +58,8 @@ public class SpringContextUtils implements ApplicationContextAware {
 	public static String getDomain(){
 		HttpServletRequest request = getHttpServletRequest();
 		StringBuffer url = request.getRequestURL();
-		//1.微服务情况下，获取gateway的basePath
-		String basePath = request.getHeader(ServiceNameConstants.X_GATEWAY_BASE_PATH);
-		if(oConvertUtils.isNotEmpty(basePath)){
-        //update-begin---author:wangshuai ---date:20260616  for：【issues/9695】校验X_GATEWAY_BASE_PATH防止SSRF header注入-----------
-			String validated = CommonUtils.validateGatewayBasePathForDomain(basePath);
-			if(validated != null){
-				return validated;
-			}
-        //update-end---author:wangshuai ---date:20260616  for：【issues/9695】校验X_GATEWAY_BASE_PATH防止SSRF header注入-----------
-		}
 		String domain = url.delete(url.length() - request.getRequestURI().length(), url.length()).toString();
-		//2.【兼容】SSL认证之后，request.getScheme()获取不到https的问题
+		//【兼容】SSL认证之后，request.getScheme()获取不到https的问题
 		// https://blog.csdn.net/weixin_34376986/article/details/89767950
 		String scheme = request.getHeader(CommonConstant.X_FORWARDED_SCHEME);
 		if(scheme!=null && !request.getScheme().equals(scheme)){

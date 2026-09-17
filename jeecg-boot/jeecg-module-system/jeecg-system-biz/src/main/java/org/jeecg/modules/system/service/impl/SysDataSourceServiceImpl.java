@@ -20,6 +20,7 @@ import org.springframework.stereotype.Service;
 
 import javax.sql.DataSource;
 import java.io.IOException;
+import java.sql.Connection;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -67,9 +68,8 @@ public class SysDataSourceServiceImpl extends ServiceImpl<SysDataSourceMapper, S
         try {
             SysDataSource d = getById(sysDataSource.getId());
             DataSourceCachePool.removeCache(d.getCode());
-            //update-begin---author:jeecg ---date:20260512  for：【QQYUN-15337】online表单支持多数据源，数据源编辑后移除已注册的动态数据源，下次使用时按新配置重新注册-----------
+            // 数据源编辑后移除已注册的动态数据源，下次使用时按新配置重新注册
             removeDynamicDataSource(d.getCode());
-            //update-end---author:jeecg ---date:20260512  for：【QQYUN-15337】online表单支持多数据源，数据源编辑后移除已注册的动态数据源，下次使用时按新配置重新注册-----------
             String dbPassword = sysDataSource.getDbPassword();
             if (StringUtils.isNotBlank(dbPassword)) {
                 String encrypt = SecurityUtil.jiami(dbPassword);
@@ -92,12 +92,56 @@ public class SysDataSourceServiceImpl extends ServiceImpl<SysDataSourceMapper, S
     }
 
     @Override
+    public Result<?> testConnection(SysDataSource sysDataSource) {
+        DataSource testDataSource = null;
+        try {
+            String dbPassword = sysDataSource.getDbPassword();
+            if (StringUtils.isBlank(dbPassword)) {
+                SysDataSource savedDataSource = null;
+                if (StringUtils.isNotBlank(sysDataSource.getId())) {
+                    savedDataSource = getById(sysDataSource.getId());
+                }
+                if (savedDataSource == null && StringUtils.isNotBlank(sysDataSource.getCode())) {
+                    savedDataSource = getOne(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<SysDataSource>()
+                            .eq(SysDataSource::getCode, sysDataSource.getCode()));
+                }
+                if (savedDataSource != null && StringUtils.isNotBlank(savedDataSource.getDbPassword())) {
+                    dbPassword = SecurityUtil.jiemi(savedDataSource.getDbPassword());
+                }
+            }
+
+            DataSourceProperty property = new DataSourceProperty();
+            property.setUrl(sysDataSource.getDbUrl());
+            property.setUsername(sysDataSource.getDbUsername());
+            property.setPassword(dbPassword);
+            property.setDriverClassName(sysDataSource.getDbDriver());
+            testDataSource = dataSourceCreator.createDataSource(property);
+            try (Connection connection = testDataSource.getConnection()) {
+                if (!connection.isValid(5)) {
+                    return Result.error("连接失败：数据库未在超时时间内响应");
+                }
+            }
+            return Result.OK("连接成功");
+        } catch (Exception e) {
+            log.warn("测试数据源连接失败：{}", e.getMessage());
+            return Result.error("连接失败：" + e.getMessage());
+        } finally {
+            if (testDataSource instanceof AutoCloseable) {
+                try {
+                    ((AutoCloseable) testDataSource).close();
+                } catch (Exception e) {
+                    log.debug("关闭测试数据源失败：{}", e.getMessage());
+                }
+            }
+        }
+    }
+
+    @Override
     public Result deleteDataSource(String id) {
         SysDataSource sysDataSource = getById(id);
         DataSourceCachePool.removeCache(sysDataSource.getCode());
-        //update-begin---author:jeecg ---date:20260512  for：【QQYUN-15337】online表单支持多数据源，数据源删除后同步移除已注册的动态数据源-----------
+        // 数据源删除后同步移除已注册的动态数据源
         removeDynamicDataSource(sysDataSource.getCode());
-        //update-end---author:jeecg ---date:20260512  for：【QQYUN-15337】online表单支持多数据源，数据源删除后同步移除已注册的动态数据源-----------
         removeById(id);
         return Result.OK("删除成功!");
     }
@@ -154,7 +198,6 @@ public class SysDataSourceServiceImpl extends ServiceImpl<SysDataSourceMapper, S
      * @param code
      */
     private void removeDynamicDataSource(String code) {
-        //update-begin---author:jeecg ---date:20260512  for：【QQYUN-15337】online表单支持多数据源，移除前先判断是否已注册，避免移除不存在的数据源时抛异常-----------
         try {
             if (!(dataSource instanceof DynamicRoutingDataSource)) {
                 return;
@@ -166,7 +209,6 @@ public class SysDataSourceServiceImpl extends ServiceImpl<SysDataSourceMapper, S
         } catch (Exception e) {
             log.warn("移除动态数据源[{}]失败：{}", code, e.getMessage());
         }
-        //update-end---author:jeecg ---date:20260512  for：【QQYUN-15337】online表单支持多数据源，移除前先判断是否已注册，避免移除不存在的数据源时抛异常-----------
     }
 
     /**
@@ -181,7 +223,6 @@ public class SysDataSourceServiceImpl extends ServiceImpl<SysDataSourceMapper, S
         return count(qw);
     }
 
-    //update-begin---author:jeecg ---date:20260513  for：【QQYUN-15337】online表单多数据源：唯一性校验等场景需要按 code 把 sys_data_source 数据源懒注册到 baomidou 动态数据源池-----------
     @Override
     public void ensureRegistered(String code) {
         if (StringUtils.isBlank(code)) {
@@ -213,6 +254,5 @@ public class SysDataSourceServiceImpl extends ServiceImpl<SysDataSourceMapper, S
             log.warn("ensureRegistered 注册动态数据源[{}]失败：{}", code, e.getMessage());
         }
     }
-    //update-end---author:jeecg ---date:20260513  for：【QQYUN-15337】online表单多数据源：唯一性校验等场景需要按 code 把 sys_data_source 数据源懒注册到 baomidou 动态数据源池-----------
 
 }

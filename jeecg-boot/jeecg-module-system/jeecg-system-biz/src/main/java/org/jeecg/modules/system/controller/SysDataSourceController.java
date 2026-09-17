@@ -1,9 +1,6 @@
 package org.jeecg.modules.system.controller;
 
 
-import com.alibaba.fastjson.JSONArray;
-import com.alibaba.fastjson.JSONObject;
-import com.baomidou.dynamic.datasource.DynamicRoutingDataSource;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
@@ -11,7 +8,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import io.swagger.v3.oas.annotations.Operation;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.shiro.authz.annotation.RequiresPermissions;
-import org.apache.shiro.authz.annotation.RequiresRoles;
+import org.apache.shiro.authz.annotation.Logical;
 import org.jeecg.common.api.vo.Result;
 import org.jeecg.common.aspect.annotation.AutoLog;
 import org.jeecg.common.config.TenantContext;
@@ -22,7 +19,6 @@ import org.jeecg.common.util.dynamic.db.DataSourceCachePool;
 import org.jeecg.common.util.oConvertUtils;
 import org.jeecg.common.util.security.JdbcSecurityUtil;
 import org.jeecg.config.mybatis.MybatisPlusSaasConfig;
-import org.jeecg.config.sign.annotation.SignatureCheck;
 import org.jeecg.modules.system.entity.SysDataSource;
 import org.jeecg.modules.system.service.ISysDataSourceService;
 import org.jeecgframework.poi.excel.ExcelImportUtil;
@@ -35,7 +31,6 @@ import org.springframework.web.multipart.MultipartHttpServletRequest;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
-import javax.sql.DataSource;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -87,36 +82,6 @@ public class SysDataSourceController extends JeecgController<SysDataSource, ISys
     }
 
     /**
-     * 下拉选项数据 (online报表使用)
-     * @param sysDataSource
-     * @param req
-     * @return
-     */
-    @SignatureCheck
-    @RequiresPermissions("online:report:add")
-    @GetMapping(value = "/options")
-    public Result<?> queryOptions(SysDataSource sysDataSource, HttpServletRequest req) {
-        //------------------------------------------------------------------------------------------------
-        //是否开启系统管理模块的多租户数据隔离【SAAS多租户模式】
-        if(MybatisPlusSaasConfig.OPEN_SYSTEM_TENANT_CONTROL){
-            sysDataSource.setTenantId(oConvertUtils.getInt(TenantContext.getTenant(), 0));
-        }
-        //------------------------------------------------------------------------------------------------
-        
-        QueryWrapper<SysDataSource> queryWrapper = QueryGenerator.initQueryWrapper(sysDataSource, req.getParameterMap());
-        List<SysDataSource> pageList = sysDataSourceService.list(queryWrapper);
-        JSONArray array = new JSONArray(pageList.size());
-        for (SysDataSource item : pageList) {
-            JSONObject option = new JSONObject(3);
-            option.put("value", item.getCode());
-            option.put("label", item.getName());
-            option.put("text", item.getName());
-            array.add(option);
-        }
-        return Result.ok(array);
-    }
-
-    /**
      * 添加
      *
      * @param sysDataSource
@@ -158,6 +123,24 @@ public class SysDataSourceController extends JeecgController<SysDataSource, ISys
             return Result.error("操作失败：" + e.getMessage());
         }
         return sysDataSourceService.editDataSource(sysDataSource);
+    }
+
+    /**
+     * 测试数据源连接。
+     */
+    @AutoLog(value = "多数据源管理-测试连接")
+    @Operation(summary = "多数据源管理-测试连接")
+    @RequiresPermissions(value = {"system:datasource:add", "system:datasource:edit"}, logical = Logical.OR)
+    @PostMapping(value = "/testConnection")
+    public Result<?> testConnection(@RequestBody SysDataSource sysDataSource) {
+        try {
+            JdbcSecurityUtil.validate(sysDataSource.getDbUrl());
+            JdbcSecurityUtil.validateDriver(sysDataSource.getDbDriver());
+        } catch (JeecgBootException e) {
+            log.error(e.toString());
+            return Result.error("连接失败：" + e.getMessage());
+        }
+        return sysDataSourceService.testConnection(sysDataSource);
     }
 
     /**

@@ -8,9 +8,9 @@ This file provides repository guidance for Codex when working in this project.
 
 ## Project Overview
 
-JeecgBoot Vue3 (v3.8.3) is an enterprise low-code admin platform frontend. It is built on Vue 3, TypeScript, Vite, Ant Design Vue 4, and Pinia. It was originally forked from Vben Admin and customized with JeecgBoot-specific components such as online forms, code generation, workflow, and related low-code modules.
+JeecgBoot Vue3 is an AI application frontend built on Vue 3, TypeScript, Vite, Ant Design Vue 4, and Pinia. The Online low-code and demo modules have been removed; preserve the AI application pages and the remaining system, report, visualization, and monitoring features.
 
-This workspace uses SVN for version control. Do not assume Git is available in this directory.
+This project is part of the workspace Git repository. Preserve unrelated working-tree changes and do not commit unless requested.
 
 Backend: Spring Boot (JeecgBoot), expected at `http://127.0.0.1:8080/jeecg-boot` during development.
 
@@ -128,10 +128,6 @@ Table pagination uses `pageNo` and `pageSize` params and expects `records` and `
 ## Build System
 
 `vite.config.ts` delegates plugin setup to `build/vite/plugin/`. Plugins include HTML template handling, mock data, gzip compression, SVG sprites, dynamic theme, qiankun micro-frontend, and PWA. Build scripts under `build/script/` handle post-build tasks.
-
-## Online Forms
-
-Online forms are a JeecgBoot low-code core feature. They generate CRUD pages from configuration. The full schema reference is in `src/views/super/online/cgform/online-form-schema.md` and covers table metadata, field configuration, control types, validation rules, and JavaScript enhancements.
 
 ## Code Style
 

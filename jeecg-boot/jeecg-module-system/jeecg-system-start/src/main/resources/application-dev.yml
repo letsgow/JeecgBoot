@@ -148,10 +148,6 @@ spring:
           username: jeecg_boot
           password: dfy1DyAPOhESK3ssV9E9q&
           driver-class-name: com.mysql.cj.jdbc.Driver
-#        # shardingjdbc数据源
-#        sharding-db:
-#          driver-class-name: org.apache.shardingsphere.driver.ShardingSphereDriver
-#          url: jdbc:shardingsphere:classpath:sharding.yaml
   #redis 配置
   data:
     redis:
@@ -290,7 +286,7 @@ jeecg:
     #webapp文件路径
     webapp: ${user.home}/JeecgBoot/webapp
   shiro:
-    excludeUrls: /test/jeecgDemo/demo3,/test/jeecgDemo/redisDemo/**,/bigscreen/category/**,/bigscreen/visual/**,/bigscreen/map/**,/jmreport/bigscreen2/**
+    excludeUrls: /bigscreen/category/**,/bigscreen/visual/**,/bigscreen/map/**,/jmreport/bigscreen2/**
   # 短信发送方式 aliyun阿里云短信 tencent腾讯云短信
   smsSendType: aliyun
   #阿里云oss存储和大鱼短信秘钥配置
@@ -366,17 +362,6 @@ jeecg:
       api-key: ??
       # 应用秘钥
       secret-key: ??
-  #xxl-job配置
-  xxljob:
-    enabled: false
-    adminAddresses: http://127.0.0.1:9080/xxl-job-admin
-    appname: ${spring.application.name}
-    accessToken: ''
-    address: 127.0.0.1:30007
-    ip: 127.0.0.1
-    port: 30007
-    logPath: logs/jeecg/job/jobhandler/
-    logRetentionDays: 30
   #分布式锁配置
   redisson:
     address: 127.0.0.1:6379
@@ -397,7 +382,6 @@ logging:
     org.springframework.context.support.PostProcessorRegistrationDelegate: error
     org.flywaydb: debug
     org.jeecg.modules.system.mapper: info
-    org.jeecg.modules.demo.test.mapper: info
 #swagger
 knife4j:
   #开启增强配置

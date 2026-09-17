@@ -1,0 +1,52 @@
+# AI 单体精简版开发说明
+
+## 当前定位
+
+本仓库按前后端分离的单体模式维护：
+
+- 前端：`jeecgboot-vue3`
+- 后端单体入口：`jeecg-boot/jeecg-module-system/jeecg-system-start`
+- AI 后端模块：`jeecg-boot/jeecg-boot-module/jeecg-boot-module-airag`
+- 系统 API：只保留 `jeecg-system-local-api`，业务模块通过本地调用接入
+
+## 已退出范围
+
+- 后端 Spring Cloud、Nacos、Gateway、Feign cloud-api、Sentinel、Seata 和云端示例服务
+- `jeecg-module-demo` 后端示例模块
+- 前端组件示例、导航示例及其静态路由和专用 API
+- Online 表单、Online 报表、Online 图表、Online 代码生成页面与 `jeecg-online` 后端运行依赖
+- 网关路由管理页面和接口
+
+数据可视化、JimuReport/JimuBI/Chat2BI、系统管理、系统监控、消息中心、租户、OpenAPI 和 AI 应用仍在首轮保留范围内。`@jeecg/aiflow` 是 AI 流程能力，不属于已删除的 Online 模块。
+
+## 启动路径
+
+后端只使用单体入口：
+
+```text
+jeecg-boot/jeecg-module-system/jeecg-system-start
+org.jeecg.JeecgSystemApplication
+```
+
+前端继续使用 `jeecgboot-vue3`。仓库不再提供 `SpringCloud` Maven profile、`build:dockercloud`、云版 Dockerfile 或云版 compose 启动脚本。
+
+## 菜单数据迁移
+
+源码包含增量迁移：
+
+```text
+jeecg-boot/jeecg-module-system/jeecg-system-start/src/main/resources/flyway/sql/mysql/V3.9.5_1__remove_slimmed_module_permissions.sql
+```
+
+它只清理已退出模块的菜单及角色、部门、租户套餐授权关系，不删除 Online、示例或 AI 业务表。若当前环境关闭了 Flyway，需要由维护者按现有数据库发布流程手工执行该脚本；本次代码精简没有连接或修改实际数据库。
+
+## 后续业务开发
+
+- 新前端页面放入明确的业务目录，通过后端权限菜单返回组件路径；不要重新依赖 `src/views/demo` 或 `src/views/super/online`。
+- 新后端业务优先建立普通 Maven 业务模块，并由 `jeecg-system-start` 的单体依赖链接入；不要新增 Feign、Gateway 或服务注册发现入口。
+- 通用系统能力放在 system/base-core 现有边界，AI 业务放在 airag；不要把 AI 流程能力当作普通 Online 低代码依赖清理。
+- 多数据源测试连接已迁移到 `/sys/dataSource/testConnection`，不再依赖 Online 报表接口。
+
+## 验证状态
+
+本次按用户要求未运行编译、构建、自动化测试或应用启动。已执行的验证仅限静态引用、配置和 Git 差异检查；运行结果需在现有开发环境中自行确认。
