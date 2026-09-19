@@ -16,7 +16,7 @@ import org.springframework.stereotype.Component;
 @Component
 @ConfigurationProperties(prefix = EmbedStoreConfigBean.PREFIX)
 public class EmbedStoreConfigBean {
-    public static final String PREFIX = "jeecg.airag.embed-store";
+    public static final String PREFIX = "jeecg.ai-rag.embed-store";
 
     /**
      * host

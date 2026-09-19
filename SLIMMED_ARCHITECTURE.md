@@ -30,6 +30,8 @@ org.jeecg.JeecgSystemApplication
 
 前端继续使用 `jeecgboot-vue3`。仓库不再提供 `SpringCloud` Maven profile、`build:dockercloud`、云版 Dockerfile 或云版 compose 启动脚本。
 
+使用知识库时，必须连接已启用 `vector` 扩展的 PostgreSQL；阿里云实例需先确认该扩展可用，并在目标数据库内启用。向量库配置使用固定的 `jeecg.ai-rag.embed-store` 属性，无需环境变量。使用阿里云数据库时，请在实际生效的 `jeecg-system-start/src/main/resources/application-<profile>.yml` 中直接填写向量库的 host、port、database、user、password 和 table；当前开发配置仍指向本机，不会自动连接阿里云。不要将真实密码提交到版本库。
+
 ## 菜单数据迁移
 
 源码包含增量迁移：
