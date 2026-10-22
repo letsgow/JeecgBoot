@@ -58,8 +58,13 @@ public class AiragAppController extends JeecgController<AiragApp, IAiragAppServi
     public Result<IPage<AiragApp>> queryPageList(AiragApp airagApp,
                                                  @RequestParam(name = "pageNo", defaultValue = "1") Integer pageNo,
                                                  @RequestParam(name = "pageSize", defaultValue = "10") Integer pageSize,
+                                                 @RequestParam(name = "excludeType", required = false) String excludeType,
                                                  HttpServletRequest req) {
         QueryWrapper<AiragApp> queryWrapper = QueryGenerator.initQueryWrapper(airagApp, req.getParameterMap());
+        // 教材 Agent 管理页需要把教材类型从普通应用列表中排除，分页总数才准确
+        if (oConvertUtils.isNotEmpty(excludeType)) {
+            queryWrapper.ne("type", excludeType);
+        }
         Page<AiragApp> page = new Page<AiragApp>(pageNo, pageSize);
         IPage<AiragApp> pageList = airagAppService.page(page, queryWrapper);
         return Result.OK(pageList);

@@ -11,6 +11,7 @@ enum Api {
   rebuild = '/airag/knowledge/rebuild',
   //知识库文档
   knowledgeDocList = '/airag/knowledge/doc/list',
+  knowledgeDocChunks = '/airag/knowledge/doc/chunks',
   knowledgeEditDoc = '/airag/knowledge/doc/edit',
   knowledgeDeleteBatchDoc = '/airag/knowledge/doc/deleteBatch',
   knowledgeDeleteAllDoc = '/airag/knowledge/doc/deleteAll',
@@ -74,6 +75,36 @@ export const deleteModel = (params, handleSuccess) => {
  */
 export const knowledgeDocList = (params) => {
   return defHttp.get({ url: Api.knowledgeDocList, params }, { isTransformResponse: false });
+};
+
+export interface KnowledgeDocChunk {
+  id: string;
+  chunk: number | null;
+  content: string;
+  characterCount: number;
+  storeTable: string;
+}
+
+export interface KnowledgeDocChunkPage {
+  docId: string;
+  docName: string;
+  docStatus: string;
+  chunkCount: number;
+  records: KnowledgeDocChunk[];
+  total: number;
+  current: number;
+  size: number;
+}
+
+/** 按文档读取已入库分片；使用默认 result 解包，失败交由调用方展示。 */
+export const knowledgeDocChunks = (params: {
+  knowledgeId: string;
+  docId: string;
+  pageNo: number;
+  pageSize: number;
+  keyword?: string;
+}) => {
+  return defHttp.get<KnowledgeDocChunkPage>({ url: Api.knowledgeDocChunks, params }, { errorMessageMode: 'none' });
 };
 
 /**

@@ -17,3 +17,5 @@ derby.log
 .history
 .claude
 .trellis
+.doc
+doc/

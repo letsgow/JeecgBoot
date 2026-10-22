@@ -222,6 +222,8 @@ public class ShiroConfig {
         registration.addUrlPatterns("/airag/app/debug");
         registration.addUrlPatterns("/airag/app/prompt/generate");
         registration.addUrlPatterns("/airag/chat/receive/**");
+        // 教材问答 SSE 接口的异步支持
+        registration.addUrlPatterns("/airag/textbook/chat");
         // 添加SSE接口的异步支持
         registration.addUrlPatterns("/airag/extData/evaluator/debug");
         registration.addUrlPatterns("/drag/onlDragDatasetHead/generateChartSse");

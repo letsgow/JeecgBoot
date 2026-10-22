@@ -234,7 +234,7 @@ jeecg:
     # 默认向量模型
     ai-model-embed:
       provider: QWEN
-      model: Qwen3.8-Max
+      model: qwen3.7-text-embedding
       apiKey: sk-f23b89109c944bec946a6ffe22549a9d
       apiHost: https://dashscope.aliyuncs.com/api/v1/services/
       timeout: 60

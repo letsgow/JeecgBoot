@@ -17,12 +17,16 @@ export enum Api {
   generateMemoryByAppId = '/airag/app/prompt/generateMemoryByAppId',
 }
 
+/** 教材 Agent 的应用类型，普通应用列表需要把它排除掉。 */
+const TEXTBOOK_APP_TYPE = 'chatTextbook';
+
 /**
  * 查询应用
  * @param params
  */
 export const appList = (params) => {
-  return defHttp.get({ url: Api.list, params }, { isTransformResponse: false });
+  // 教材 Agent 由「教材Agent管理」页面维护，普通列表排除，避免混在一起
+  return defHttp.get({ url: Api.list, params: { ...params, excludeType: TEXTBOOK_APP_TYPE } }, { isTransformResponse: false });
 };
 
 /**

@@ -7,9 +7,11 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import io.swagger.v3.oas.annotations.Operation;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.shiro.SecurityUtils;
 import org.apache.shiro.authz.annotation.RequiresPermissions;
 import org.jeecg.common.api.vo.Result;
 import org.jeecg.common.system.query.QueryGenerator;
+import org.jeecg.common.system.vo.LoginUser;
 import org.jeecg.common.util.AssertUtils;
 import org.jeecg.common.util.TokenUtils;
 import org.jeecg.common.util.oConvertUtils;
@@ -19,8 +21,10 @@ import org.jeecg.modules.airag.llm.consts.LLMConsts;
 import org.jeecg.modules.airag.llm.entity.AiragKnowledge;
 import org.jeecg.modules.airag.llm.entity.AiragKnowledgeDoc;
 import org.jeecg.modules.airag.llm.handler.EmbeddingHandler;
+import org.jeecg.modules.airag.llm.service.AiragKnowledgeDocChunkService;
 import org.jeecg.modules.airag.llm.service.IAiragKnowledgeDocService;
 import org.jeecg.modules.airag.llm.service.IAiragKnowledgeService;
+import org.jeecg.modules.airag.llm.vo.AiragKnowledgeDocChunkPage;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
@@ -50,6 +54,9 @@ public class AiragKnowledgeController {
 
     @Autowired
     EmbeddingHandler embeddingHandler;
+
+    @Autowired
+    private AiragKnowledgeDocChunkService docChunkService;
 
     /**
      * 分页列表查询知识库
@@ -204,6 +211,24 @@ public class AiragKnowledgeController {
         Page<AiragKnowledgeDoc> page = new Page<>(pageNo, pageSize);
         IPage<AiragKnowledgeDoc> pageList = airagKnowledgeDocService.page(page, queryWrapper);
         return Result.OK(pageList);
+    }
+
+    /**
+     * 按文档分页查看已入库的真实分片，不执行向量化或相似度检索。
+     */
+    @GetMapping(value = "/doc/chunks")
+    @RequiresPermissions("airag:knowledge:doc:list")
+    public Result<AiragKnowledgeDocChunkPage> queryDocumentChunks(
+            @RequestParam("knowledgeId") String knowledgeId,
+            @RequestParam("docId") String docId,
+            @RequestParam(name = "pageNo", defaultValue = "1") Integer pageNo,
+            @RequestParam(name = "pageSize", defaultValue = "10") Integer pageSize,
+            @RequestParam(name = "keyword", required = false) String keyword,
+            HttpServletRequest request) {
+        Object principal = SecurityUtils.getSubject().getPrincipal();
+        String username = principal instanceof LoginUser ? ((LoginUser) principal).getUsername() : null;
+        return Result.OK(docChunkService.queryPage(knowledgeId, docId, pageNo, pageSize, keyword,
+                TokenUtils.getTenantIdByRequest(request), username));
     }
 
     /**

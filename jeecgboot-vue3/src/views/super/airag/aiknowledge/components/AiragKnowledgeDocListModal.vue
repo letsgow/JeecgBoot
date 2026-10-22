@@ -143,6 +143,10 @@
                       </div>
                       <template #overlay>
                         <a-menu>
+                          <a-menu-item key="chunks" v-if="hasPermission('airag:knowledge:doc:list')" @click="handleViewChunks(item, $event)">
+                            <Icon icon="ant-design:unordered-list-outlined" size="16"></Icon>
+                            查看分片
+                          </a-menu-item>
                           <a-menu-item key="vectorization" @click="handleVectorization(item.id)">
                             <Icon icon="ant-design:retweet-outlined" size="16"></Icon>
                             向量化
@@ -253,6 +257,7 @@
     <AiragKnowledgeDocTextModal @register="docTextRegister" @success="handleSuccess"></AiragKnowledgeDocTextModal>
     <!--  文本明细  -->
     <AiTextDescModal @register="docTextDescRegister"></AiTextDescModal>
+    <AiragKnowledgeDocChunkModal @register="docChunkRegister"></AiragKnowledgeDocChunkModal>
   </div>
 </template>
 
@@ -265,8 +270,10 @@
   import { ActionItem, BasicTable, TableAction } from '@/components/Table';
   import { useListPage } from '@/hooks/system/useListPage';
   import AiragKnowledgeDocTextModal from './AiragKnowledgeDocTextModal.vue';
+  import AiragKnowledgeDocChunkModal from './AiragKnowledgeDocChunkModal.vue';
   import AiTextDescModal from './AiTextDescModal.vue';
   import { useMessage } from '@/hooks/web/useMessage';
+  import { usePermission } from '/@/hooks/web/usePermission';
   import { LoadingOutlined } from '@ant-design/icons-vue';
   import {Avatar, message, Modal, Pagination} from 'ant-design-vue';
   import { useUserStore } from '@/store/modules/user';
@@ -287,6 +294,7 @@
       BasicTable,
       BasicModal,
       AiragKnowledgeDocTextModal,
+      AiragKnowledgeDocChunkModal,
       AiTextDescModal,
       Loading,
     },
@@ -363,6 +371,7 @@
       //注册modal
       const [docTextRegister, { openModal: docTextOpenModal }] = useModal();
       const [docTextDescRegister, { openModal: docTextDescOpenModal }] = useModal();
+      const [docChunkRegister, { openModal: docChunkOpenModal }] = useModal();
       const type = ref<string>('');
       // 知识库的分段策略 metadata
       const knowledgeMetadata = ref<string>('');
@@ -405,6 +414,7 @@
       });
 
       const { createMessage, createConfirmSync } = useMessage();
+      const { hasPermission } = usePermission();
 
       /**
        * 手工录入文本
@@ -431,6 +441,15 @@
         //update-begin---wangshuai---date:20260414  for：【QQYUN-14932】创建知识库时，可以创建一个分段策略，知识库里面的文档默认使用知识库的分段策略------------
         docTextOpenModal(true, { knowledgeId: knowledgeId.value, type: "web", knowledgeMetadata: knowledgeMetadata.value, knowledgeType: type.value });
         //update-end---wangshuai---date:20260414  for：【QQYUN-14932】创建知识库时，可以创建一个分段策略，知识库里面的文档默认使用知识库的分段策略------------
+      }
+
+      /**
+       * 只读查看实际入库分片，与文档编辑入口分离。
+       */
+      function handleViewChunks(record, event: MouseEvent | KeyboardEvent) {
+        // MenuItem 的 click 传入原生事件，Menu 的 click 才传入包含 domEvent 的对象。
+        event.stopPropagation();
+        docChunkOpenModal(true, { knowledgeId: knowledgeId.value, record });
       }
 
       /**
@@ -730,6 +749,9 @@
         registerModal,
         title,
         docTextRegister,
+        docChunkRegister,
+        handleViewChunks,
+        hasPermission,
         handleCreateText,
         beforeUpload,
         handleCreateUpload,
