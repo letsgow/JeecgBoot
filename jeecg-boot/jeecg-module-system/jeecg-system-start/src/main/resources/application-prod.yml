@@ -2,6 +2,10 @@ server:
   port: 5090
   tomcat:
     max-swallow-size: -1
+    threads:
+      # 默认 200 个线程；测试环境用不到这么多，减少常驻线程
+      max: 50
+      min-spare: 5
   servlet:
     context-path: /jeecg-boot
   compression:
@@ -66,7 +70,8 @@ spring:
             clusterCheckinInterval: 15000
           threadPool:
             class: org.quartz.simpl.SimpleThreadPool
-            threadCount: 10
+            # 默认 10，测试环境 3 个够用
+            threadCount: 3
             threadPriority: 5
             threadsInheritContextClassLoaderOfInitializingThread: true
   #json 时间戳统一转换
@@ -117,9 +122,10 @@ spring:
       druid:
         # 连接池的配置信息
         # 初始化大小，最小，最大
-        initial-size: 5
-        min-idle: 5
-        maxActive: 1000
+        # 原来是上游默认的 5/5/1000，测试环境往小收，少一些常驻连接
+        initial-size: 1
+        min-idle: 1
+        maxActive: 20
         # 配置获取连接等待超时的时间
         maxWait: 60000
         # 配置间隔多久才进行一次检测，检测需要关闭的空闲连接，单位是毫秒

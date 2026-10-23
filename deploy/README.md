@@ -59,6 +59,11 @@ jar 版本配套。
 
 ## 2. 第一步：准备 ECS
 
+**内存要求**：本方案默认按小内存档启动（`-Xmx512m`），但 JVM 的堆外开销（metaspace、
+code cache、堆外直接内存、线程栈）还有 300~400MB，所以进程 RSS 大致 **800MB~1.1GB**。
+也就是说**这台 ECS 至少 2GB 内存**；1GB 的机器即使把参数调到极限，也容易在启动阶段
+`OutOfMemoryError`（参数逐项说明见 4.5）。
+
 ### 2.1 装 JDK 17（运行 jar 用）
 
 ```bash
@@ -343,7 +348,7 @@ APP_HOME=/var/www/jeecg-boot bash /var/www/jeecg-boot/deploy/deploy.sh status
 | `SPRING_PROFILE` | `prod` | 启动 profile，作为命令行参数传入（优先级最高） |
 | `SERVER_PORT` | `5090` | **只用于健康检查**，不会改应用监听端口；须与 `application-prod.yml` 的 `server.port` 一致 |
 | `JAR_PATH` | 空 | 显式指定本次制品路径，优先级高于自动查找 |
-| `JVM_OPTS` | `-Xms1g -Xmx2g -XX:+UseG1GC ...` | 按 ECS 内存调整 |
+| `JVM_OPTS` | `-Xms192m -Xmx512m -Xss512k ...`（小内存档，详见 4.5） | 流水线里 `export JVM_OPTS=...` 可整体覆盖，不用重新构建 |
 | `HEALTH_CHECK_TIMEOUT` | `300` | 健康检查超时（秒），应用启动慢可调大 |
 | `STOP_TIMEOUT` | `45` | 优雅停机等待（秒），超时后 SIGKILL |
 | `KEEP_BACKUPS` | `5` | 保留多少个历史 jar |
@@ -401,6 +406,72 @@ http://127.0.0.1:5090/jeecg-boot/sys/randomImage/deploy-health
 Vue 前端不涉及这个接口；`SERVER_PORT` 只用于健康检查，改端口时记得和
 `application-prod.yml` 的 `server.port` 保持一致。
 
+### 4.5 JVM 内存参数（小内存机器）
+
+`deploy.sh` 里的默认值已经是**小内存档**，适合 2C2G、或与其他项目共用一台机器的情况。
+想知道"到底会占多少内存"，下面这行就是完整默认值：
+
+```bash
+export JVM_OPTS="-Xms192m -Xmx512m -Xss512k -XX:MaxMetaspaceSize=320m -XX:MaxDirectMemorySize=96m -XX:CICompilerCount=2 -XX:TieredStopAtLevel=1 -XX:+UseSerialGC -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=/var/www/jeecg-boot/logs -Dfile.encoding=UTF-8 -Duser.timezone=Asia/Shanghai"
+```
+
+（脚本里的默认值就是把 `-XX:HeapDumpPath=/var/www/jeecg-boot/logs` 换成 `${LOG_DIR}`。）
+
+| 参数 | 作用 |
+| --- | --- |
+| `-Xms192m` | 初始堆取小值。原来的 `-Xms1g` 会让 JVM 在启动那一刻就向系统提交 1GB 堆，是"启动内存高"的主因 |
+| `-Xmx512m` | 堆上限。**这一项不是进程总内存**，见下面的说明 |
+| `-Xss512k` | 线程栈由默认 1M 减半；Tomcat/Quartz/Druid 线程加起来差别可观 |
+| `-XX:MaxMetaspaceSize=320m` | 给 metaspace 封顶。**不要低于 256m**：这个应用反射和动态代理多，太低会 `OutOfMemoryError: Metaspace`（直接崩，恢复不了） |
+| `-XX:MaxDirectMemorySize=96m` | 不写的话默认等于 `-Xmx`，等于悄悄给堆外内存留了 512m 额度 |
+| `-XX:CICompilerCount=2` | JIT 编译线程数，核多的机器默认会起 3~4 个 |
+| `-XX:TieredStopAtLevel=1` | 只跑 C1，不生成 C2 优化代码，省 code cache 和编译内存；代价是吞吐略低，测试环境可接受，在意性能就删掉这一项 |
+| `-XX:+UseSerialGC` | 小堆下串行 GC 自身的开销（并发线程、记忆集）比 G1 小；停顿会略长 |
+| `-XX:+HeapDumpOnOutOfMemoryError` | 不占常驻内存。OOM 时在 `logs/` 留一个 `.hprof`，能直接看出是堆不够还是 metaspace 不够 |
+
+**"堆设 512m"不等于"进程占 512m"。** `-Xmx` 只管 Java 堆，堆外还有几块固定开销：
+
+- **metaspace 250~400MB**：这个 fat jar 约 340MB，含 JimuReport、JimuBI、langchain4j
+  各厂商 SDK、Apache Tika/POI、LiteFlow/GraalJS、Kotlin 脚本引擎，类加载量很大；
+- code cache 50~120MB、堆外直接内存几十 MB、线程栈若干；
+
+所以**进程 RSS 大约 800MB ~ 1.1GB**，这台 ECS **至少 2GB 内存**。1GB 的机器把参数调到极限
+也很容易在启动阶段 OOM。
+
+调整方向：
+
+- 启动阶段 OOM，或健康检查一直是 `HTTP 000` → `-Xmx` 加档（`768m` → `1024m`），同时把
+  `-Xms` 提到 `256m`~`384m`；
+- 想再省 → `-Xmx384m`，但报表导出、大 Excel/文档导入、AI 长上下文会更容易 OOM；
+- 只调 `-Xmx` 不够：**堆 + metaspace + 堆外**才决定真实占用，三个要一起看。
+
+改参数的两种方式：
+
+1. **流水线执行命令里 `export JVM_OPTS=...`（推荐）**：脚本用的是 `${JVM_OPTS:-默认值}`，
+   环境变量优先，**不用重新构建制品**，改完重跑流水线即可。
+   ⚠️ `-XX:HeapDumpPath` 要写死 `/var/www/jeecg-boot/logs`；在流水线里写 `${LOG_DIR}`
+   会被展开成空字符串，等于没设。
+2. 改 `deploy/deploy.sh` 的默认值（要重新构建制品），适合把某一档固化成长期默认。
+
+除 JVM 参数外，`application-prod.yml` 里也顺手把三个和内存相关的值往小收了
+（改配置要**重新发版**）：`server.tomcat.threads.max: 50`、
+`spring.quartz...threadPool.threadCount: 3`、
+`spring.datasource.dynamic.druid` 的 `maxActive: 20` / `initial-size: 1` / `min-idle: 1`
+（这三个原来是上游默认的 `5 / 5 / 1000`）。
+
+确认效果（启动 10 分钟后再看，启动瞬间的峰值不算稳态）：
+
+```bash
+PID=$(cat /var/www/jeecg-boot/app/jeecg-system-start.pid)
+ps -o pid,rss,vsz,cmd -p "$PID"                                     # RSS 单位 KB，这才是真实占用
+/usr/lib/jvm/java-17-openjdk-amd64/bin/jcmd "$PID" GC.heap_info
+/usr/lib/jvm/java-17-openjdk-amd64/bin/jstat -gcutil "$PID" 5s       # 看 FGC 增长快不快
+```
+
+⚠️ 调小内存前要知道一个后果：`cmd_deploy` 健康检查失败会自动回滚，但**回滚重启用的是同一个
+`JVM_OPTS`**。如果 512m 本身就撑不住，回滚那一次也会失败，脚本会报
+`rollback failed as well`，服务处于停止状态——这时手动把 `JVM_OPTS` 调大，再执行
+`APP_HOME=/var/www/jeecg-boot bash /var/www/jeecg-boot/deploy/deploy.sh start` 拉起即可。
 ---
 
 ## 5. 验证与回滚
@@ -441,7 +512,12 @@ APP_HOME=/var/www/jeecg-boot bash /var/www/jeecg-boot/deploy/deploy.sh rollback 
 | 部署失败并自动回滚，但应用其实起来了 | 先看健康检查的 `last response`。如果 body 是 `"success":false`，多半是 Redis 配置问题——这正是把 HTTP 状态码和 `"success":true` 一起判断的原因 |
 | `Access denied for user` | `application-prod.yml`（现在在 jar 里，即代码库）里的库账号密码不对，或 RDS 白名单没加 ECS 的私网 IP |
 | 起了 1 分钟没起来就失败 | 应用首次启动慢（Flyway/Quartz/向量库初始化）。调大 `HEALTH_CHECK_TIMEOUT`（默认 300s 通常够） |
-| `OutOfMemoryError` | ECS 内存小，下调 `JVM_OPTS` 的 `-Xmx`，或换配置更高的机器 |
+| `OutOfMemoryError: Java heap space` | 堆不够。按 4.5 把 `-Xmx` 加档（512m → 768m → 1024m）；`logs/` 里的 `.hprof` 能看出是谁占的 |
+| `OutOfMemoryError: Metaspace` | `-XX:MaxMetaspaceSize` 设得太低（低于 256m 就会出事），调回 320m 以上 |
+| `OutOfMemoryError: Direct buffer memory` | `-XX:MaxDirectMemorySize=96m` 太小（Redis / Netty 连接多时），加到 128~256m |
+| 启动/运行很慢、内存也不高 | `-XX:TieredStopAtLevel=1` 只在 C1 编译，吞吐会低一些。在意速度就把这一项从 `JVM_OPTS` 里删掉 |
+| `/jeecg-boot/doc.html`、`/jeecg-boot/druid` 公网可以直接打开 | 接口文档和 Druid 监控台没设防：`knife4j.production: false` + `knife4j.basic.enable: false`（上游默认都是 `true`），Druid 是 `admin/123456`。它们和 5090 一起暴露在公网，建议改回 `production: true` / `basic.enable: true` 并换掉 Druid 密码 |
+| AI / 低代码相关的高危开关 | `jeecg.ai-rag.allow-sensitive-nodes: sql,stdio,code`、`jmreport.ai.autoTableEnabled: true`、`firewall.lowCodeMode: dev`、`firewall.enableLoginCaptcha: false` 都是测试期方便调试的设置，公网可访问时风险较高，正式对外前建议按注释里的建议收紧 |
 | 部署成功但页面 404 / 上传失败 | 前端不在本流水线内，需要单独部署；`jeecg.uploadType: local` 时确认 `jeecg.path.upload` 指向的目录存在且可写（当前是 `${user.home}/JeecgBoot/upFiles`，root 用户即 `/root/JeecgBoot/upFiles`） |
 | 端口 5090 被占用 | 用 `ss -lntp 'sport = :5090'` 核对监听进程；不要停其他服务，如需换端口，同步调整 `application-prod.yml` 的 `server.port`（要重新发版）和流水线里的 `SERVER_PORT` |
 | 想换内网 RDS / 改密码而**不想**发版 | 在 `/var/www/jeecg-boot/app/config/application-prod.yml` 里只写要覆盖的 key，然后 `deploy.sh restart`，临时生效；长期还是要改回代码库 |
