@@ -1,5 +1,5 @@
 server:
-  port: 8080
+  port: 5090
   tomcat:
     max-swallow-size: -1
   servlet:
@@ -19,10 +19,10 @@ spring:
   flyway:
     # 是否启用flyway
     enabled: false
-    # 是否关闭要清除已有库下的表功能,生产环境必须为true,否则会删库，非常重要！！！
-    clean-disabled: true
     # 迁移sql脚本存放路径
     locations: classpath:flyway/sql/mysql
+    # 是否关闭要清除已有库下的表功能,生产环境必须为true,否则会删库，非常重要！！！
+    clean-disabled: true
   servlet:
     multipart:
       max-file-size: 10MB
@@ -34,14 +34,18 @@ spring:
     username: jeecgos@163.com
     password: ??
     properties:
+      mail.smtp.timeout: 10000  # 连接超时（毫秒）
+      mail.smtp.connectiontimeout: 10000  # 连接超时（毫秒）
+      mail.smtp.writetimeout: 10000  # 写入超时（毫秒）
       mail.smtp.auth: true
       smtp.ssl.enable: true
+#      mail.debug: true  # 启用调试模式(查看详细日志)
   ## quartz定时任务,采用数据库方式
   quartz:
     job-store-type: jdbc
     jdbc:
       initialize-schema: embedded
-    #定时任务开关，true-开  false-关
+    #定时任务启动开关，true-开  false-关
     auto-startup: true
     #延迟1秒启动定时任务
     startup-delay: 1s
@@ -104,13 +108,13 @@ spring:
       stat-view-servlet:
         enabled: true
         loginUsername: admin
-        # 默认弱口令，开启监控台前务必修改为强口令
+        # 默认弱口令，部署前务必修改
         loginPassword: 123456
         allow:
       web-stat-filter:
         enabled: true
     dynamic:
-      druid: # 全局druid参数，绝大部分值和默认保持一致。(现已支持的参数如下,不清楚含义不要乱设置)
+      druid:
         # 连接池的配置信息
         # 初始化大小，最小，最大
         initial-size: 5
@@ -122,7 +126,7 @@ spring:
         timeBetweenEvictionRunsMillis: 60000
         # 配置一个连接在池中最小生存的时间，单位是毫秒
         minEvictableIdleTimeMillis: 300000
-        validationQuery: SELECT 1 FROM DUAL
+        validationQuery: SELECT 1
         testWhileIdle: true
         testOnBorrow: false
         testOnReturn: false
@@ -136,27 +140,21 @@ spring:
           selectWhereAlwayTrueCheck: false
         # 打开mergeSql功能；慢SQL记录
         stat:
-          merge-sql: true
+          merge-sql: false
           slow-sql-millis: 5000
       datasource:
         master:
-          url: jdbc:mysql://127.0.0.1:3306/jeecg-boot?characterEncoding=UTF-8&useUnicode=true&useSSL=false&tinyInt1isBit=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai
-          username: root
-          password: root
+          url: jdbc:mysql://39.108.227.95:3306/jeecg-boot?characterEncoding=UTF-8&useUnicode=true&useSSL=false&tinyInt1isBit=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai
+          username: jeecg_boot
+          password: dfy1DyAPOhESK3ssV9E9q&
           driver-class-name: com.mysql.cj.jdbc.Driver
-          # 多数据源配置
-          #multi-datasource1:
-          #url: jdbc:mysql://localhost:3306/jeecg-boot2?useUnicode=true&characterEncoding=utf8&autoReconnect=true&zeroDateTimeBehavior=convertToNull&transformedBitIsBoolean=true&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai
-          #username: root
-          #password: root
-          #driver-class-name: com.mysql.cj.jdbc.Driver
   #redis 配置
   data:
     redis:
-      database: 0
-      host: 127.0.0.1
+      database: 3
+      host: r-wz9fmp8o3b12zb12fqpd.redis.rds.aliyuncs.com
       port: 6379
-      password:
+      password: Ushfy%xsDgw$sdw
 #mybatis plus 设置
 mybatis-plus:
   mapper-locations: classpath*:org/jeecg/**/xml/*Mapper.xml
@@ -177,12 +175,14 @@ mybatis-plus:
 minidao:
   base-package: org.jeecg.modules.jmreport.*,org.jeecg.modules.drag.*,org.jeecg.modules.chat2bi.*
 jeecg:
+  # 自定义资源请求前缀（js、css等解决nginx转发问题）
+  custom-resource-prefix-path:
   # AI集成
   ai-chat:
     enabled: true
-    model: deepseek-v4-pro
-    apiKey: ??
-    apiHost: https://api.deepseek.com
+    model: Qwen3.8-Max
+    apiKey: sk-f23b89109c944bec946a6ffe22549a9d
+    apiHost: https://dashscope.aliyuncs.com/api/v1/services/
     timeout: 60
     skills-dir:
     skills-shell-dir:
@@ -208,34 +208,34 @@ jeecg:
       provider: QWEN
       # 目前只支持 wan2.5-i2i-preview和wanx2.1-imageedit模型
       model: wan2.5-i2i-preview
-      apiKey: sk-??
+      apiKey: sk-f23b89109c944bec946a6ffe22549a9d
       apiHost: https://dashscope.aliyuncs.com/api/v1/
       timeout: 60
-    # AI语音
+    # AI语音 目前只支持智普 glm-tts
     ai-model-voice:
       provider: ZHIPU
       model: glm-tts
-      apiKey: ??
+      apiKey: sk-??
       apiHost: https://open.bigmodel.cn/api/paas/v4
       timeout: 60
       # tongtong、chuichui、xiaochen、jam、kazi、douji、luodo
       voice: tongtong
       speed: 1.0
       volume: 0.0
-    # AI视频
+    # AI视频目前只支持智普 支持模型 cogvideox-3（支持自动生成语音）;viduq1-text、vidu2-reference(不支持自动生成语音，还贵)
     ai-model-video:
       provider: ZHIPU
-      model: ??
+      model: cogvideox-3
       apiKey: sk-??
-      apiHost: https://api.deepseek.com/v1
+      apiHost: https://open.bigmodel.cn/api/paas/v4
       timeout: 60
       ffmpeg-path:
       edge-tts-path:
     # 默认向量模型
     ai-model-embed:
       provider: QWEN
-      model: text-embedding-v1
-      apiKey: sk-??
+      model: qwen3.7-text-embedding
+      apiKey: sk-f23b89109c944bec946a6ffe22549a9d
       apiHost: https://dashscope.aliyuncs.com/api/v1/services/
       timeout: 60
   # AIRag向量库
@@ -243,11 +243,11 @@ jeecg:
     # AI流程敏感节点(stdio=命令行节点, sql=SQL节点, code=代码节点/脚本执行,高危存在RCE风险默认禁用)
     allow-sensitive-nodes: sql,stdio,code
     embed-store:
-      host: 127.0.0.1
+      host: pgm-wz9f41sh9gtz7a0v7o.pg.rds.aliyuncs.com
       port: 5432
-      database: postgres
-      user: postgres
-      password: postgres
+      database: jeecg_pgvector
+      user: jeecg_pg
+      password: A!wj7dARJHLn_s+
       table: embeddings
     # Brave Search 联网检索（AI Agent 工具）
     brave-search:
@@ -261,11 +261,13 @@ jeecg:
   # 平台上线安全配置
   firewall:
     # 数据源安全 (开启后，Online报表和图表的数据源为必填)
-    dataSourceSafe: true
+    dataSourceSafe: false
     # 低代码模式（dev:开发模式，prod:发布模式——关闭所有在线开发配置能力）
-    lowCodeMode: prod
+    lowCodeMode: dev
     # 是否允许同一账号多地同时登录 （为 true 时允许一起登录, 为 false 时新登录挤掉旧登录）
     is-concurrent: true
+    # 登录是否启用验证码
+    enableLoginCaptcha: false
     # 是否开启三级等保强密码校验（true 开启强密码模式，false 使用简单密码规则）
     enableStrongPwd: false
   # 签名密钥串(前后端要一致，正式发布请自行修改)
@@ -273,18 +275,18 @@ jeecg:
   #签名拦截接口
   signUrls: /sys/dict/getDictItems/*,/sys/dict/loadDict/*,/sys/dict/loadDictOrderByValue/*,/sys/dict/loadDictItem/*,/sys/dict/loadTreeData,/sys/api/queryTableDictItemsByCode,/sys/api/queryFilterTableDictInfo,/sys/api/queryTableDictByKeys,/sys/api/translateDictFromTable,/sys/api/translateDictFromTableByKeys,/sys/sendChangePwdSms,/sys/user/sendChangePhoneSms,/sys/sms,/desform/api/sendVerifyCode
   # 上传类型：local（本地存储）| minio（MinIO对象存储）| alioss（阿里云OSS）
-  uploadType: alioss
+  uploadType: local
   # 前端访问地址
   domainUrl:
     pc: http://localhost:3100
     app: http://localhost:8051
   path:
     #文件上传根目录 设置
-    upload: /opt/jeecg-boot/upload
+    upload: ${user.home}/JeecgBoot/upFiles
     #webapp文件路径
-    webapp: /opt/jeecg-boot/webapp
+    webapp: ${user.home}/JeecgBoot/webapp
   shiro:
-    excludeUrls: /bigscreen/category/**,/bigscreen/visual/**,/bigscreen/map/**,/jmreport/bigscreen2/**,/api/getUserInfo
+    excludeUrls: /bigscreen/category/**,/bigscreen/visual/**,/bigscreen/map/**,/jmreport/bigscreen2/**
   # 短信发送方式 aliyun阿里云短信 tencent腾讯云短信
   smsSendType: aliyun
   #阿里云oss存储和大鱼短信秘钥配置
@@ -293,7 +295,6 @@ jeecg:
     secretKey: ??
     endpoint: oss-cn-beijing.aliyuncs.com
     bucketName: jeecgdev
-    staticDomain: https://static.jeecg.com
     # 短信模板
     sms-template:
       # 签名
@@ -306,7 +307,6 @@ jeecg:
         SMS_465391221:
         # 注册账号短信模板编码
         SMS_175430166:
-        SMS_461885023:
   #腾讯短信秘钥配置
   tencent:
     # 接入域名
@@ -327,15 +327,36 @@ jeecg:
     bucketName: otatest
   #大屏报表参数设置
   jmreport:
-    #多租户模式，默认值为空(created:按照创建人隔离、tenant:按照租户隔离) (v1.6.2+ 新增)
-    saasMode:
-    # 平台上线安全配置(v1.6.2+ 新增)
+    #多租户模式，默认值为空(created:按照创建人隔离、tenant:按照租户隔离)
+    saasMode: 
+    # 签名密钥串(前后端要一致，正式发布请自行修改)
+    signatureSecret: dd05f1c54d63749eda95f9fa6d49v442a
+    ai:
+      # OpenAI 兼容 base 地址（必填）
+      base-url: https://api.deepseek.com
+      # API Key（必填，留空则 AI 不可用）
+      api-key: 
+      # 模型名
+      model: deepseek-v4-pro
+      #确定性输出，默认temperature=0
+      temperature: 0
+      # 单次生成最大 token 数(传给大模型的 max_tokens)，DeepSeek 合法范围[1,393216]
+      max-tokens: 393216
+      # AI自动建表功（安全警告: 此功能会直接操作数据库DDL/DML，生产环境请勿启用）
+      autoTableEnabled: true
+    # 平台上线安全配置
     firewall:
       # 数据源安全 (开启后，不允许使用平台数据源、SQL解析加签并且不允许查询数据库)
-      dataSourceSafe: true
-      # 低代码开发模式（dev:开发模式，prod:发布模式—关闭在线报表设计功能，分配角色admin、lowdeveloper可以放开限制）
-      lowCodeMode: prod
-    # 高德地图Api配置(v2.1.3+ BI新增高德地图)
+      dataSourceSafe: false
+      # SQL解析安全 false: 数据库解析(默认,稳定性好) true: jsqlparser解析(不走数据库,安全级别高) v2.2.1+新增
+      sqlParseSafe: true
+      # 低代码开发模式（dev:开发模式，prod:发布模式—关闭在线报表设计功能，分配角色admin、lowdeveloper可放开限制）
+      lowCodeMode: dev
+      # sql注入检查级别（strict:严格, basic:简单校验, none:不校验）
+      sqlInjectionLevel: basic
+      # 数据源重试连接的次数，默认10，空或者0不限制次数(2.3.1+)
+      numberOfRetries: 10
+    # 高德地图Api配置
     gao-de-api:
       # 应用key
       api-key: ??
@@ -366,9 +387,9 @@ knife4j:
   #开启增强配置
   enable: true
   #开启生产环境屏蔽
-  production: true
+  production: false
   basic:
-    enable: true
+    enable: false
     username: jeecg
     password: jeecg1314
 #第三方登录
@@ -392,6 +413,10 @@ justauth:
       client-id: ??
       client-secret: ??
       redirect-uri: http://sso.test.com:8080/jeecg-boot/sys/thirdLogin/wechat_open/callback
+    FEISHU:
+      client-id: ??
+      client-secret: ??
+      redirect-uri: http://sso.test.com:8080/jeecg-boot/sys/thirdLogin/feishu/callback
   cache:
     type: default
     prefix: 'demo::'

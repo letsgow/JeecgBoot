@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  阿里云效「Java 构建」任务里可以自定义 Maven settings.xml，把这份内容贴进去，
+  让流水线走阿里云私库，构建速度会快很多（否则拉中央仓库容易超时）。
+
+  如果流水线没有提供 settings.xml 输入框，可以在构建命令里加上：
+    cd jeecg-boot && mvn -s /path/to/maven-settings.xml clean package -Pprod -DskipTests
+-->
+<settings xmlns="http://maven.apache.org/SETTINGS/1.0.0"
+          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+          xsi:schemaLocation="http://maven.apache.org/SETTINGS/1.0.0 http://maven.apache.org/xsd/settings-1.0.0.xsd">
+  <mirrors>
+    <mirror>
+      <id>aliyun-public</id>
+      <name>Aliyun public repository</name>
+      <url>https://maven.aliyun.com/repository/public</url>
+      <mirrorOf>*</mirrorOf>
+    </mirror>
+  </mirrors>
+</settings>
