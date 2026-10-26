@@ -1,7 +1,8 @@
 # 阿里云效流水线部署指南（后端 jar）
 
 本文档描述如何用**阿里云效流水线**把 `jeecg-boot` 后端打成 jar 并部署到 ECS。
-前端 `jeecgboot-vue3` 不在流水线范围内，手动部署即可。
+前端 `jeecgboot-vue3` 不在流水线范围内，手动构建 + 手动发布，见第 7 节
+（nginx 配置模板在 `deploy/nginx/jeecg.aefree.com.conf`）。
 
 ---
 
@@ -36,7 +37,8 @@ ECS: /var/www/jeecg-boot/
      ├── app/jeecg-system-start.jar       ← 每次部署覆盖
      ├── app/jeecg-system-start.pid
      ├── app/backup/                      ← 历史版本，支持一键回滚
-     └── logs/console.log                 ← 应用控制台输出
+     ├── logs/console.log                 ← 应用控制台输出
+     └── jeecgboot_web/dist/              ← 前端构建产物（手动发布，见第 7 节）
 
 MySQL / Redis / pgvector 沿用当前已有的阿里云实例（不部署在 ECS 上）
 ```
@@ -518,19 +520,179 @@ APP_HOME=/var/www/jeecg-boot bash /var/www/jeecg-boot/deploy/deploy.sh rollback 
 | 启动/运行很慢、内存也不高 | `-XX:TieredStopAtLevel=1` 只在 C1 编译，吞吐会低一些。在意速度就把这一项从 `JVM_OPTS` 里删掉 |
 | `/jeecg-boot/doc.html`、`/jeecg-boot/druid` 公网可以直接打开 | 接口文档和 Druid 监控台没设防：`knife4j.production: false` + `knife4j.basic.enable: false`（上游默认都是 `true`），Druid 是 `admin/123456`。它们和 5090 一起暴露在公网，建议改回 `production: true` / `basic.enable: true` 并换掉 Druid 密码 |
 | AI / 低代码相关的高危开关 | `jeecg.ai-rag.allow-sensitive-nodes: sql,stdio,code`、`jmreport.ai.autoTableEnabled: true`、`firewall.lowCodeMode: dev`、`firewall.enableLoginCaptcha: false` 都是测试期方便调试的设置，公网可访问时风险较高，正式对外前建议按注释里的建议收紧 |
-| 部署成功但页面 404 / 上传失败 | 前端不在本流水线内，需要单独部署；`jeecg.uploadType: local` 时确认 `jeecg.path.upload` 指向的目录存在且可写（当前是 `${user.home}/JeecgBoot/upFiles`，root 用户即 `/root/JeecgBoot/upFiles`） |
+| 部署成功但页面 404 / 上传失败 | 前端不在本流水线内，按第 7 节单独发布。接口 404 先查 nginx 的 `/jeecgboot` 前缀替换，上传/预览/消息不工作先查 `_app.config.js` 里的 `VITE_GLOB_DOMAIN_URL`。`jeecg.uploadType: local` 时确认 `jeecg.path.upload` 指向的目录存在且可写（当前是 `${user.home}/JeecgBoot/upFiles`，root 用户即 `/root/JeecgBoot/upFiles`） |
 | 端口 5090 被占用 | 用 `ss -lntp 'sport = :5090'` 核对监听进程；不要停其他服务，如需换端口，同步调整 `application-prod.yml` 的 `server.port`（要重新发版）和流水线里的 `SERVER_PORT` |
 | 想换内网 RDS / 改密码而**不想**发版 | 在 `/var/www/jeecg-boot/app/config/application-prod.yml` 里只写要覆盖的 key，然后 `deploy.sh restart`，临时生效；长期还是要改回代码库 |
 | 服务器上手动 `status` 显示未运行 | 手动执行时没带 `APP_HOME=/var/www/jeecg-boot`，脚本去看了 `/opt/jeecg-boot` |
 
 ---
 
-## 7. 前端（手动部署，参考）
+## 7. 前端（jeecg.aefree.com，手动部署）
 
-后端这里只用 `deploy/`，前端产物 `dist/` 由你手动发布。两点保持一致即可：
+后端在流水线里自动部署，前端 `jeecgboot-vue3` 手动构建 + 手动发布，发布目录固定为：
 
-1. 前端 `.env.production` 的 `VITE_GLOB_API_URL=/jeecgboot`，nginx 把 `/jeecgboot`
-   反代到后端 `http://<ecs>:5090/jeecg-boot`；如果参考仓库自带的 Docker/Nginx
-   配置，需要将该主机部署实例的上游端口同步改为 `5090`；
-2. 想用打包时写死的地址而不是运行时配置，改完 `VITE_GLOB_*` 后要重新 `pnpm build`。
-   `dist/_app.config.js` 是运行时配置，改它不用重新构建。
+```
+/var/www/jeecg-boot/jeecgboot_web/dist
+```
+
+nginx 配置模板已经在仓库里：`deploy/nginx/jeecg.aefree.com.conf`。
+
+### 7.1 为什么单独给一个子域名
+
+前端打包时 `VITE_PUBLIC_PATH=/`，也就是所有静态资源都按站点根路径引用
+（`/js/xxx.js`、`/assets/xxx.css`），所以它**只能挂在域名的根路径上**，不能像
+`admin-web` 那样挂在 `/management/` 这种子路径下；想挂子路径就必须改
+`VITE_PUBLIC_PATH` 并重新构建。用子域名 `jeecg.aefree.com` 最省事，而且接口和静态资源
+同源，前端不用处理跨域。
+
+证书直接复用同一张 `*.aefree.com` 通配符证书（`STAR_aefree_com_integrated.crt` /
+`STAR_aefree_com.key`），不用另外申请。
+
+### 7.2 构建（Node 20.19+ / 22）
+
+```bash
+cd jeecgboot-vue3
+pnpm install --frozen-lockfile
+pnpm build
+```
+
+Vite 8 要求 Node ≥ 20.19，用 Node 22 最稳。构建完必须确认这两个文件存在：
+
+```bash
+ls -l dist/index.html dist/_app.config.js
+```
+
+`pnpm build` 的收尾动作是 `postBuild.ts`，它负责生成 `dist/_app.config.js`。如果
+`dist/index.html` 里引用了 `_app.config.js` 而文件不存在（等于只跑了 `vite build`
+没跑 `postBuild`，页面会白屏），说明构建没走完。
+
+同理 `dist/sw.js` 是 PWA 插件在构建收尾时生成的。这两个文件**都不存在**、但
+`dist/index.html` 已经存在，就是典型的「`vite build` 被 Ctrl-C 打断 / 中途失败」——
+`vite build` 是把产物写进 `dist/` 的最后一步才写 HTML 的，而 `sw.js` 和
+`_app.config.js` 更靠后。这时必须重跑完整的 `pnpm build`。
+
+如果不想整包重构建（例如只想改运行时域名），可以单独补那一步：
+
+```bash
+npx esno ./build/script/postBuild.ts    # 只生成 / 刷新 dist/_app.config.js
+```
+
+它读的仍然是 `.env` + `.env.production`（`build/utils.ts` 的 `getConfFiles()`），
+所以前提是这两个文件已经是你想要的最终值。
+
+### 7.3 发布
+
+```bash
+rsync -av --delete dist/ root@<ecs>:/var/www/jeecg-boot/jeecgboot_web/dist/
+```
+
+`--delete` 用来清掉上一次构建残留的 hash 文件；但注意它会覆盖 `_app.config.js`（见 7.5）。
+
+### 7.4 nginx
+
+不需要新建文件：把 `deploy/nginx/jeecg.aefree.com.conf` 里那**两个 `server` 块整体追加**
+到你现有 nginx 配置（写 `skillhub.aefree.com` 的那个文件）的末尾即可，原配置一行不动。
+
+```bash
+nginx -t && nginx -s reload
+```
+
+> 为什么不单独丢到 `conf.d/` 下：nginx 把「同一个端口的第一个 `server` 块」当作默认站点
+> （`default_server`）。追加在原有配置的**末尾**，skillhub 依旧是 443 的默认站点，行为
+> 完全不变；单独放一个新文件的话，`jeecg.*.conf` 按文件名排序可能排到 skillhub 前面，
+> 把默认站点抢走。
+
+新增的两个块做这四件事：
+
+1. `jeecg.aefree.com` 走 443（复用上面的通配符证书），80 端口跳 443；
+2. `root /var/www/jeecg-boot/jeecgboot_web/dist` + `try_files $uri $uri/ /index.html`，
+   处理 SPA 刷新（刷新 `/dashboard` 不会 404）；
+3. `location /jeecgboot` 反代到 `http://127.0.0.1:5090/jeecg-boot`；
+4. 同一条 location 带 `Upgrade` / `Connection`，让 WebSocket 也能走通。
+
+路径对应关系（前缀替换，**这是最容易配错的一处**）：
+
+| 前端发出的请求 | nginx 处理后 | 后端收到 |
+| --- | --- | --- |
+| `/jeecgboot/sys/user/list` | 前缀 `/jeecgboot` → `/jeecg-boot` | `/jeecg-boot/sys/user/list` |
+| `/jeecgboot/sys/common/upload` | 同上 | `/jeecg-boot/sys/common/upload` |
+| `wss://jeecg.aefree.com/jeecgboot/websocket/1` | 同上 | `/jeecg-boot/websocket/1` |
+| `/js/xxx-hash.js`、`/assets/*` | 直接读 dist，不走代理 | — |
+
+前端引用的后端路径统一带 `/jeecgboot` 前缀（`VITE_GLOB_API_URL=/jeecgboot`），后端
+context-path 却是 `/jeecg-boot`，中间的映射只能由 nginx 完成。
+
+WebSocket 一共三个地址，都在 `/jeecgboot` 这一段里，所以一条 location 就够：
+`/websocket/{userId}`（消息通知）、`/dragChannelSocket/{clientId}`（拖拽表单）、
+`/vxeSocket/{userId}/{pageId}`（JVxeTable 在线协作）。**少配 `Upgrade` 头不会报错，
+只会「消息不弹、表格不刷新」**，很难查，配完建议按 7.6 验一遍。
+
+> 模板里**故意没有**加 `location /jeecg-boot`。积木报表 / 大屏 / 代码生成预览这类由后端
+> 直接吐 HTML 的页面，里面引用的资源地址有可能按 context-path `/jeecg-boot/...` 写（不经过
+> `/jeecgboot` 前缀）。万一真遇到「页面空白、控制台里 `/jeecg-boot/xxx` 404」，在 443 那个
+> 块里补一段即可：
+>
+> ```nginx
+> location /jeecg-boot {
+>     proxy_pass http://127.0.0.1:5090;
+>     proxy_redirect off;
+>     proxy_set_header Host $host;
+>     proxy_set_header X-Real-IP $remote_addr;
+>     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+>     proxy_set_header X-Forwarded-Proto $scheme;
+> }
+> ```
+>
+> 代价是接口文档 `/jeecg-boot/doc.html` 和 Druid 监控台 `/jeecg-boot/druid` 也会跟着公网
+> 可访问（当前这两个地方都是免登录的），要加就先给它们加上密码保护。
+
+### 7.5 运行时配置 `dist/_app.config.js`
+
+`dist/_app.config.js` 生成的是 `window.__PRODUCTION__JEECGBOOT_PRO__CONF__`，生产环境
+前端所有 `VITE_GLOB_*` 都从这个 window 变量读（`getAppEnvConfig()`），所以**改它不用
+重新构建**，改完刷新页面就生效；但每次发版都会被覆盖，长期修改要回到 `.env.production`
+重新构建。
+
+仓库里的 `.env.production` 已按这个域名改好：
+
+```ini
+VITE_GLOB_API_URL=/jeecgboot
+VITE_GLOB_DOMAIN_URL=https://jeecg.aefree.com/jeecgboot
+```
+
+`VITE_GLOB_DOMAIN_URL` 必须是 **http(s) 开头的绝对地址**，它同时被用于：
+
+- 文件上传 `${VITE_GLOB_DOMAIN_URL}/sys/common/upload`；
+- 文件访问 `${VITE_GLOB_DOMAIN_URL}/sys/common/static/**`；
+- 三个 WebSocket：代码里是 `VITE_GLOB_DOMAIN_URL.replace('https://', 'wss://')` 再拼路径。
+
+最后一条决定了它不能写成相对路径：写 `/jeecgboot` 的话
+`new WebSocket('/jeecgboot/websocket/1')` 会直接抛错（WebSocket 不接受相对地址）。
+原来的值 `http://127.0.0.1:8080/jeecg-boot` 是本地开发用的，放到线上会让上传、文件预览、
+消息通道全指向访问者自己的 localhost。
+
+### 7.6 发版后自检
+
+```bash
+# 页面是否 200，且入口脚本能拿到
+curl -sI https://jeecg.aefree.com/ | head -n 1
+curl -s https://jeecg.aefree.com/ | grep -oE '/js/index-[a-zA-Z0-9]+\.js' | head -n 3
+
+# 运行时配置里的域名对不对
+curl -s https://jeecg.aefree.com/_app.config.js | tr ',' '\n' | grep -E 'API_URL|DOMAIN_URL'
+
+# 接口反代是否通（这个接口匿名可访问，返回 JSON 即正常）
+curl -s -o /dev/null -w '%{http_code}\n' https://jeecg.aefree.com/jeecgboot/sys/randomImage/x
+```
+
+排障口径：
+
+| 现象 | 原因 |
+| --- | --- |
+| 控制台报 `GET /_app.config.js ... 404`，紧接着 `Cannot destructure property 'VITE_GLOB_APP_TITLE' of ... as it is undefined` | 发布目录里缺 `dist/_app.config.js`：`vite build` 跑到了、收尾的 `postBuild.ts` 没跑（构建被中断）。重跑 `pnpm build`，或单独执行 `npx esno ./build/script/postBuild.ts` 补出该文件后单独传到服务器 |
+| 控制台报 `Failed to register a ServiceWorker ... /sw.js 404` | 同理缺 `dist/sw.js`（PWA 插件在构建收尾生成）。不影响功能，重跑完整 `pnpm build` 即消失 |
+| 页面能开但接口全 404 | `/jeecgboot` 那段前缀替换写错，或 `VITE_GLOB_API_URL` 不对 |
+| 上传失败、图片预览打不开 | `_app.config.js` 里的 `VITE_GLOB_DOMAIN_URL` 不对（改完要清缓存刷新） |
+| 消息不弹、JVxeTable 不刷新 | WebSocket 没走通：缺 `Upgrade` 头，或缺 `proxy_http_version 1.1` |
+| 刷新页面 404 | 少了 `try_files $uri $uri/ /index.html` |
+| 发版后页面还是旧内容 | `index.html` / `_app.config.js` / `sw.js` 被缓存了（模板里已给这三个文件加了 `Cache-Control: no-store`） |
