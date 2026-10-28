@@ -1,6 +1,13 @@
 import { FormSchema } from '@/components/Form';
 import { BasicColumn } from '@/components/Table';
 
+/** 创建、编辑与列表筛选共用的知识库类型。 */
+export const knowledgeTypeOptions = [
+  { label: '知识库', value: 'knowledge' },
+  { label: '教材知识库', value: 'textbook' },
+  { label: '记忆库', value: 'memory' },
+];
+
 /**
  * 表单
  */
@@ -63,13 +70,11 @@ export const formSchema: FormSchema[] = [
     required: true,
     component: 'JDictSelectTag',
     componentProps: {
-      options: [
-        { label: '知识库', value: 'knowledge' },
-        { label: '记忆库', value: 'memory' },
-      ],
+      options: knowledgeTypeOptions,
       type: 'radioButton',
     },
     defaultValue: 'knowledge',
+    helpMessage: '教材知识库用于分类管理；使用教材问答前仍需完成教材导入。',
   },
   {
     label: '分段策略',
@@ -327,4 +332,3 @@ export const docSegmentSchema: FormSchema[] = [
     },
   },
 ];
-

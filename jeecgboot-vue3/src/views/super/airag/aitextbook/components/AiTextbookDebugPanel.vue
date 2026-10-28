@@ -17,11 +17,15 @@
             <a-descriptions-item label="意图">
               <a-tag :color="intentColor(turn.intent)">{{ intentText(turn.intent) }}</a-tag>
             </a-descriptions-item>
-            <a-descriptions-item label="判定依据">
+            <a-descriptions-item label="分类说明">
               {{ turn.intent?.reason || '-' }}
             </a-descriptions-item>
+            <a-descriptions-item label="依赖上下文" :span="2">
+              {{ turn.intent?.contextDependent === true ? '是' : turn.intent?.contextDependent === false ? '否' : '未知' }}
+              （仅记录，暂不参与处理）
+            </a-descriptions-item>
             <a-descriptions-item label="分类作用" :span="2">
-              仅作路由提示，实际检索由模型自行决定
+              {{ turn.intent?.status === 'failed' ? '分类失败，本轮不附加路由提示，继续回答' : '仅作路由提示，实际检索由模型自行决定' }}
             </a-descriptions-item>
           </a-descriptions>
         </div>
@@ -86,7 +90,7 @@
           <div class="turn-role">教材助手</div>
           <a-alert v-if="turn.error" type="error" :message="turn.error" show-icon />
           <div v-else class="turn-bubble answer-bubble">
-            {{ turn.answer || (turn.loading ? '思考中…' : '') }}
+            {{ turn.answer || (turn.loading ? '思考中…' : '') }}<span v-if="turn.loading && turn.answer" class="stream-caret">▍</span>
           </div>
         </div>
 
@@ -96,9 +100,24 @@
     <!-- 输入区：固定在底部，可多次发送 -->
     <div class="debug-input">
       <div class="input-tip">
-        知识库：{{ knowledgeId || '未配置' }}
-        <span v-if="!knowledgeId" class="warn">（请先在左侧添加知识库）</span>
+        <span>知识库：</span>
+        <a-select
+          v-model:value="selectedKnowledgeId"
+          class="knowledge-select"
+          size="small"
+          show-search
+          option-filter-prop="label"
+          placeholder="请选择教材知识库"
+          :options="knowledgeSelectOptions"
+          :loading="knowledgeLoading"
+          :disabled="loading"
+          @dropdown-visible-change="handleKnowledgeDropdownVisible"
+          @change="handleKnowledgeChange"
+        />
+        <span v-if="!selectedKnowledgeId" class="warn">（请选择教材知识库后再调试）</span>
+        <span v-else-if="selectedKnowledgeNotTextbook" class="warn">（该知识库不是教材知识库类型）</span>
       </div>
+      <div class="input-tip-sub">仅作用于本页调试，不会修改左侧已保存的配置；切换知识库会清空上方对话。</div>
       <div class="input-row">
         <a-textarea
           v-model:value="draft"
@@ -119,8 +138,14 @@
 </template>
 
 <script lang="ts">
-  import { ref, computed, watch, nextTick } from 'vue';
-  import { textbookChat, textbookChunkDetail } from '../AiTextbook.api';
+  import { ref, reactive, computed, watch, nextTick, onMounted } from 'vue';
+  import {
+    textbookChat,
+    textbookChunkDetail,
+    queryKnowledgeBathById,
+    queryKnowledgeList,
+    TEXTBOOK_KNOWLEDGE_TYPE,
+  } from '../AiTextbook.api';
 
   /** 单轮对话的完整调试信息。 */
   interface DebugTurn {
@@ -145,7 +170,127 @@
       const turns = ref<DebugTurn[]>([]);
       const scrollRef = ref<HTMLElement>();
 
-      const canAsk = computed(() => !!draft.value.trim() && !!props.knowledgeId && !!props.appId);
+      // 调试用的知识库：默认取左侧配置的第一个，也可以在面板里临时切换
+      const selectedKnowledgeId = ref<string>('');
+      // 下拉选项，元素形如 { label, value, type }
+      const knowledgeOptions = ref<any[]>([]);
+      const knowledgeLoading = ref<boolean>(false);
+
+      const knowledgeSelectOptions = computed(() =>
+        knowledgeOptions.value.map((item) => ({ label: item.label, value: item.value }))
+      );
+
+      const selectedKnowledgeOption = computed(() =>
+        knowledgeOptions.value.find((item) => item.value === selectedKnowledgeId.value)
+      );
+
+      /** 选中的知识库不是教材知识库时给出提示（多为历史数据） */
+      const selectedKnowledgeNotTextbook = computed(
+        () => !!selectedKnowledgeOption.value && selectedKnowledgeOption.value.type !== TEXTBOOK_KNOWLEDGE_TYPE
+      );
+
+      const canAsk = computed(() => !!draft.value.trim() && !!selectedKnowledgeId.value && !!props.appId);
+
+      /**
+       * 取逗号分隔知识库串里的第一个 id
+       *
+       * 调试面板一次只查一个知识库，左侧配置了多个时取第一个作为默认值。
+       *
+       * @param ids 逗号分隔的知识库 id
+       */
+      function firstKnowledgeId(ids: string) {
+        return (
+          (ids || '')
+            .split(',')
+            .map((item) => item.trim())
+            .filter(Boolean)[0] || ''
+        );
+      }
+
+      /**
+       * 刷新可选的教材知识库。
+       *
+       * 只查 type=textbook 的知识库；左侧配置的库若还是旧数据（类型不是教材知识库），
+       * 列表里查不到它，需要额外补上，避免调试面板直接不可用。
+       */
+      async function refreshKnowledgeOptions() {
+        knowledgeLoading.value = true;
+        try {
+          const res: any = await queryKnowledgeList({
+            pageNo: 1,
+            pageSize: 100,
+            type: TEXTBOOK_KNOWLEDGE_TYPE,
+            column: 'createTime',
+            order: 'desc',
+          });
+          const records: any[] = res?.success ? res.result?.records || [] : [];
+          knowledgeOptions.value = records.map((item) => ({
+            label: item.name,
+            value: item.id,
+            type: item.type,
+          }));
+          await appendConfiguredKnowledgeOptions();
+        } finally {
+          knowledgeLoading.value = false;
+        }
+        // 还没选过就跟随左侧配置，保证打开页面即可调试
+        if (!selectedKnowledgeId.value) {
+          selectedKnowledgeId.value = firstKnowledgeId(props.knowledgeId);
+        }
+      }
+
+      /**
+       * 把左侧已绑定、但不在教材知识库列表里的知识库补进下拉框
+       *
+       * 这些多是未重新分类的历史知识库，补进来后仍可选中调试，
+       * 只是名称后会标注未分类。
+       */
+      async function appendConfiguredKnowledgeOptions() {
+        const configuredIds = (props.knowledgeId || '')
+          .split(',')
+          .map((item) => item.trim())
+          .filter(Boolean);
+        const missingIds = configuredIds.filter((id) => !knowledgeOptions.value.some((option) => option.value === id));
+        if (missingIds.length === 0) return;
+        const fallbackOptions = missingIds.map((id) => ({
+          label: `${id}（未分类为教材知识库）`,
+          value: id,
+          type: undefined,
+        }));
+        try {
+          const res: any = await queryKnowledgeBathById({ ids: missingIds.join(',') });
+          const records: any[] = res?.success ? res.result || [] : [];
+          for (const option of fallbackOptions) {
+            const matched = records.find((item) => item.id === option.value);
+            if (matched) {
+              option.label = `${matched.name}（未分类为教材知识库）`;
+              option.type = matched.type;
+            } else {
+              option.label = `${option.value}（知识库已删除）`;
+            }
+          }
+        } catch (e) {
+          // 名称查询失败不影响教材知识库的下拉选择
+        }
+        knowledgeOptions.value = [...fallbackOptions, ...knowledgeOptions.value];
+      }
+
+      /** 打开下拉框时刷新一次，新建教材知识库后无需刷新页面 */
+      function handleKnowledgeDropdownVisible(open: boolean) {
+        if (open) {
+          refreshKnowledgeOptions();
+        }
+      }
+
+      /** 切换知识库时清空历史，避免把别的教材的回答混进当前会话 */
+      function handleKnowledgeChange() {
+        turns.value = [];
+        draft.value = '';
+      }
+
+      onMounted(() => {
+        refreshKnowledgeOptions();
+      });
 
       // 切换 agent 时清空历史，避免把上一个 agent 的对话带过去
       watch(
@@ -153,6 +298,14 @@
         () => {
           turns.value = [];
           draft.value = '';
+        }
+      );
+
+      // 左侧配置增删知识库后刷新下拉框，若当前没选中则自动跟随
+      watch(
+        () => props.knowledgeId,
+        () => {
+          refreshKnowledgeOptions();
         }
       );
 
@@ -178,7 +331,9 @@
         draft.value = '';
         loading.value = true;
 
-        const turn: DebugTurn = {
+        // 必须用 reactive 包一层：普通对象 push 进数组后仍是原始对象，
+        // 直接改它的字段不会触发重渲染，流式回答会攒到结束时才一次性显示。
+        const turn = reactive<DebugTurn>({
           question,
           answer: '',
           error: '',
@@ -186,7 +341,7 @@
           retrieval: null,
           tools: [],
           loading: true,
-        };
+        });
         // 先按历史轮次组装，再把自己加入列表
         const history = buildHistory(turns.value);
         turns.value.push(turn);
@@ -195,7 +350,7 @@
         try {
           const stream: any = await textbookChat({
             question,
-            knowledgeId: props.knowledgeId,
+            knowledgeId: selectedKnowledgeId.value,
             appId: props.appId,
             history,
           });
@@ -357,6 +512,7 @@
        * @param intent 意图对象
        */
       function intentText(intent: any) {
+        if (intent?.status === 'failed') return '未分类';
         const category = intent?.category;
         const map: Record<string, string> = {
           LOCAL_FACT: '局部事实',
@@ -420,15 +576,15 @@
        */
       async function loadHitDetail(hit: any) {
         if (!hit || hit.detail || hit.loading || !hit.chunkId) return;
-        if (!props.knowledgeId) {
-          hit.error = '未配置知识库，无法查询分片';
+        if (!selectedKnowledgeId.value) {
+          hit.error = '未选择知识库，无法查询分片';
           return;
         }
         hit.loading = true;
         hit.error = '';
         try {
           const res: any = await textbookChunkDetail({
-            knowledgeId: props.knowledgeId,
+            knowledgeId: selectedKnowledgeId.value,
             chunkId: hit.chunkId,
           });
           if (res && res.success === false) {
@@ -471,6 +627,12 @@
         turns,
         scrollRef,
         canAsk,
+        selectedKnowledgeId,
+        knowledgeSelectOptions,
+        knowledgeLoading,
+        selectedKnowledgeNotTextbook,
+        handleKnowledgeDropdownVisible,
+        handleKnowledgeChange,
         handleAsk,
         handleEnter,
         handleClear,
@@ -541,6 +703,18 @@
       border: 1px solid #f0f0f0;
       color: #1d2025;
       min-height: 40px;
+    }
+  }
+
+  .stream-caret {
+    margin-left: 2px;
+    color: #1677ff;
+    animation: stream-caret-blink 1s steps(2, start) infinite;
+  }
+
+  @keyframes stream-caret-blink {
+    to {
+      visibility: hidden;
     }
   }
 
@@ -669,13 +843,27 @@
   }
 
   .input-tip {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
     font-size: 12px;
     color: #8f959e;
-    margin-bottom: 6px;
+    margin-bottom: 4px;
 
     .warn {
       color: #e6a343;
     }
+  }
+
+  .knowledge-select {
+    width: 240px;
+  }
+
+  .input-tip-sub {
+    font-size: 12px;
+    color: #b0b4bb;
+    margin-bottom: 8px;
   }
 
   .input-row {

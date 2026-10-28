@@ -1,0 +1,138 @@
+package org.jeecg.modules.airag.textbook;
+
+import lombok.extern.slf4j.Slf4j;
+import org.jeecg.common.api.vo.Result;
+import org.jeecg.config.shiro.IgnoreAuth;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.env.Environment;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
+
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 教材知识库的「教材 / 知识图谱」分类上传与构建接口。
+ *
+ * <p>与命令行导入共用同一套解析与入库逻辑（{@link TextbookImportService}）：
+ * 教材 Markdown 与知识图谱 graph.json 分开上传暂存，用户点「构建」时再合并成
+ * 一个导入版本并构建向量索引。教材问答链路直接读取构建结果。</p>
+ *
+ * <p>当前为开发接入阶段，沿用教材模块的 {@code @IgnoreAuth} 免登录；上线前必须补鉴权。</p>
+ */
+@Slf4j
+@RestController
+@RequestMapping("/airag/textbook/source")
+public class TextbookSourceController {
+
+    @Autowired
+    private Environment environment;
+
+    /**
+     * 上传单个教材 Markdown 源文件。
+     *
+     * <p>浏览器一次只能可靠地提交一个文件，页面按文件夹批量选择时逐个调用本接口。</p>
+     */
+    @IgnoreAuth
+    @PostMapping("/uploadTextbook")
+    public Result<?> uploadTextbook(@RequestParam("knowledgeId") String knowledgeId,
+                                    @RequestParam("file") MultipartFile file) {
+        return execute(knowledgeId, service -> {
+            List<TextbookSourceInput> files = new ArrayList<>();
+            files.add(new TextbookSourceInput(file.getOriginalFilename(), read(file)));
+            List<Map<String, Object>> sources = service.saveTextbookSources(files);
+            return Result.OK("教材文件已上传", sources);
+        });
+    }
+
+    /** 上传知识图谱 graph.json（同一知识库只保留一份）。 */
+    @IgnoreAuth
+    @PostMapping("/uploadGraph")
+    public Result<?> uploadGraph(@RequestParam("knowledgeId") String knowledgeId,
+                                 @RequestParam("file") MultipartFile file) {
+        return execute(knowledgeId, service ->
+                Result.OK("知识图谱已上传", service.saveGraphSource(file.getOriginalFilename(), read(file))));
+    }
+
+    /**
+     * 查询暂存文件清单。
+     *
+     * @param category {@code textbook}、{@code graph} 或空（返回全部）
+     */
+    @IgnoreAuth
+    @GetMapping("/list")
+    public Result<?> list(@RequestParam("knowledgeId") String knowledgeId,
+                          @RequestParam(value = "category", required = false) String category) {
+        return execute(knowledgeId, service -> Result.OK(service.listSources(category)));
+    }
+
+    /** 删除指定的暂存文件，ids 为逗号分隔的暂存记录 id。 */
+    @IgnoreAuth
+    @PostMapping("/delete")
+    public Result<?> delete(@RequestParam("knowledgeId") String knowledgeId,
+                            @RequestParam("ids") String ids) {
+        return execute(knowledgeId, service -> {
+            List<String> idList = Arrays.stream(ids.split(",")).map(String::trim)
+                    .filter(id -> !id.isEmpty()).toList();
+            service.deleteSources(idList);
+            return Result.OK("删除成功", service.listSources(null));
+        });
+    }
+
+    /** 清空某分类的暂存文件；category 为空时清空全部。 */
+    @IgnoreAuth
+    @PostMapping("/clear")
+    public Result<?> clear(@RequestParam("knowledgeId") String knowledgeId,
+                           @RequestParam(value = "category", required = false) String category) {
+        return execute(knowledgeId, service -> {
+            service.clearSources(category);
+            return Result.OK("已清空", service.listSources(null));
+        });
+    }
+
+    /**
+     * 把当前暂存的「教材 + 知识图谱」合并构建成一个可用导入版本。
+     *
+     * <p>构建包含远端向量化，耗时取决于教材规模，页面需按长时间请求处理。</p>
+     */
+    @IgnoreAuth
+    @PostMapping("/build")
+    public Result<?> build(@RequestParam("knowledgeId") String knowledgeId) {
+        return execute(knowledgeId, service -> Result.OK("教材索引构建完成", service.buildFromSources()));
+    }
+
+    /** 统一校验知识库 ID、管理服务生命周期并把异常转成 Result。 */
+    private Result<?> execute(String knowledgeId, ServiceAction action) {
+        if (knowledgeId == null || !knowledgeId.matches("[0-9]{1,32}")) {
+            return Result.error("知识库 ID 必须是原始十进制字符串");
+        }
+        try (TextbookImportService service = new TextbookImportService(
+                TextbookConfigLoader.fromEnvironment(environment), knowledgeId)) {
+            return action.apply(service);
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            return Result.error(e.getMessage() == null ? "参数或状态不合法" : e.getMessage());
+        } catch (Exception e) {
+            log.error("教材来源操作失败，knowledgeId={}", knowledgeId, e);
+            return Result.error("操作失败，请查看后台日志");
+        }
+    }
+
+    /** 以 UTF-8 读取上传文件文本，超长内容由 MySQL LONGTEXT 承接。 */
+    private static String read(MultipartFile file) throws java.io.IOException {
+        if (file == null || file.isEmpty()) throw new IllegalArgumentException("上传文件不能为空");
+        return new String(file.getBytes(), StandardCharsets.UTF_8);
+    }
+
+    /** 便于统一 try-with-resources 的服务操作函数式接口。 */
+    @FunctionalInterface
+    private interface ServiceAction {
+        Result<?> apply(TextbookImportService service) throws Exception;
+    }
+}

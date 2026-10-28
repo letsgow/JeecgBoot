@@ -231,7 +231,12 @@ public class LLMConsts {
      * 知识库类型：知识库
      */
     public static final String KNOWLEDGE_TYPE_KNOWLEDGE = "knowledge";
-    
+
+    /**
+     * 知识库类型：教材知识库
+     */
+    public static final String KNOWLEDGE_TYPE_TEXTBOOK = "textbook";
+
     /**
      * 知识库类型：记忆库
      */

@@ -3,6 +3,7 @@ package org.jeecg.modules.airag.textbook;
 import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONObject;
 import com.alibaba.fastjson.TypeReference;
+import com.alibaba.fastjson.serializer.SerializerFeature;
 import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.service.tool.ToolExecution;
@@ -22,7 +23,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * 教材问答编排：规则分类作为提示 → 模型自主调用检索工具 → 流式返回回答。
+ * 教材问答编排：大模型语义分类作为提示 → 模型自主调用检索工具 → 流式返回回答。
  *
  * <p>与早期版本不同，这里不再按分类把问题硬路由到某条检索路径，
  * 而是把检索能力包装成工具交给模型，由模型决定检索什么、检索几次。
@@ -51,6 +52,9 @@ public class TextbookChatService {
 
     @Autowired
     private TextbookAgentResolver agentResolver;
+
+    @Autowired
+    private TextbookSemanticIntentClassifier intentClassifier;
 
     @Autowired
     private Environment environment;
@@ -96,9 +100,10 @@ public class TextbookChatService {
             return;
         }
         try {
-            // 1. 规则分类只作为提示，不再决定走哪条检索路径。
-            Map<String, Object> intent = TextbookIntentClassifier.classify(params.getQuestion());
-            send(emitter, "intent", intent);
+            // 1. 仅以本轮问题做语义分类；上下文依赖标记随 intent 传递，暂不用于控制任何行为。
+            Map<String, Object> intent = intentClassifier.classify(agent.modelId(), params.getQuestion());
+            // 失败时显式返回 null，区分未知与“不依赖上下文”。
+            send(emitter, "intent", JSON.toJSONString(intent, SerializerFeature.WriteMapNullValue));
 
             // 2. 把检索能力作为工具交给模型，由模型自行决定检索什么、检索几次。
             Map<ToolSpecification, ToolExecutor> tools = TextbookToolBuilder.buildTools(service);

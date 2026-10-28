@@ -182,6 +182,45 @@ class TextbookChatClientTest {
         assertEquals("孤僻是指孤寡怪癖而不合群。", ((AiMessage) messages.get(2)).text());
     }
 
+    @Test
+    void contextDependencyIsMetadataOnlyAndDoesNotChangeHistoryOrPrompt() {
+        List<TextbookAskParams.HistoryMessage> history = List.of(
+                new TextbookAskParams.HistoryMessage("user", "孤僻是什么"),
+                new TextbookAskParams.HistoryMessage("assistant", "上一轮回答"));
+        Map<String, Object> intent = new LinkedHashMap<>();
+        intent.put("category", "LOCAL_FACT");
+        intent.put("status", "success");
+        intent.put("contextDependent", true);
+        List<ChatMessage> dependent = TextbookChatClient.buildToolMessages("那怎么矫正", intent, null, history);
+        intent.put("contextDependent", false);
+        List<ChatMessage> independent = TextbookChatClient.buildToolMessages("那怎么矫正", intent, null, history);
+        intent.put("contextDependent", null);
+        List<ChatMessage> unknown = TextbookChatClient.buildToolMessages("那怎么矫正", intent, null, history);
+
+        assertEquals(dependent, independent, "标记不得改变历史或回答提示词");
+        assertEquals(dependent, unknown);
+        assertEquals(4, dependent.size());
+        assertEquals("孤僻是什么", ((UserMessage) dependent.get(1)).singleText());
+        assertEquals("上一轮回答", ((AiMessage) dependent.get(2)).text());
+        assertFalse(((UserMessage) dependent.get(3)).singleText().contains("contextDependent"));
+    }
+
+    @Test
+    void failedClassificationStillBuildsAnswerMessagesWithoutRouteHint() {
+        Map<String, Object> intent = new LinkedHashMap<>();
+        intent.put("status", "failed");
+        intent.put("category", null);
+        intent.put("contextDependent", null);
+        List<ChatMessage> messages = TextbookChatClient.buildToolMessages("继续", intent, "教材助手", List.of(
+                new TextbookAskParams.HistoryMessage("user", "之前的问题")));
+
+        assertEquals(4, messages.size());
+        assertEquals("教材助手", ((SystemMessage) messages.get(0)).text());
+        assertEquals(TextbookPromptBuilder.TOOL_SYSTEM_PROMPT, ((SystemMessage) messages.get(1)).text());
+        assertEquals("之前的问题", ((UserMessage) messages.get(2)).singleText());
+        assertEquals("【用户问题】\n继续\n", ((UserMessage) messages.get(3)).singleText());
+    }
+
     private static Map<String, Object> retrievalWithOneHit() {
         Map<String, Object> hit = new LinkedHashMap<>();
         hit.put("titlePath", "初识心理问题 / （1）定义");

@@ -78,6 +78,44 @@ class TextbookParserTest {
     }
 
     @Test
+    void stripsAnchorsBeforeChunkingYetKeepsThemInMysqlChunks() throws Exception {
+        String body = ("正文😀".repeat(120) + "\n\n").repeat(6) + "尾段".repeat(700);
+        writeLesson(BOOK, LESSON, frontmatter(BOOK, LESSON)
+                + "## 大段 {data-hash=\"long\"}\n" + body
+                + "## 小段 {data-hash=\"small\"}\n小节正文");
+        var bundle = parseKeepingAnchors(JSON.toJSONString(emptyGraph()));
+
+        for (var section : bundle.sections()) {
+            if (section.content().isBlank()) {
+                continue; // 前置空段落（frontmatter 后的换行）本就不分片
+            }
+            var sectionChunks = bundle.chunks().stream()
+                    .filter(c -> c.sectionId().equals(section.id())).toList();
+            assertFalse(sectionChunks.isEmpty());
+            int covered = 0;
+            for (var chunk : sectionChunks) {
+                // MySQL 分片：偏移仍对齐 section.content()，正文原样保留锚点 id。
+                assertEquals(section.content().substring(chunk.startOffset(), chunk.endOffset()), chunk.content());
+                assertTrue(chunk.startOffset() <= covered, "Uncovered text before chunk " + chunk.ordinal());
+                assertTrue(chunk.endOffset() > covered, "Chunk must cover new text");
+                covered = chunk.endOffset();
+                // 写入向量库的文本 = 分片正文剥离锚点，绝不含 {data-hash=...}。
+                assertFalse(TextbookParser.stripDataHash(chunk.content()).contains("{data-hash"));
+            }
+            assertEquals(section.content().length(), covered);
+            // 带锚点的章节，其锚点 id 必须落在某个 MySQL 分片正文里，供按 id 与图谱对应。
+            if (section.dataHash() != null) {
+                assertTrue(sectionChunks.stream().anyMatch(c -> c.content().contains("{data-hash=")));
+            }
+        }
+        // 分片边界按剥离锚点后的正文计算，因此清洗后正文长度不超过 CHUNK_SIZE。
+        assertTrue(bundle.chunks().stream()
+                .allMatch(c -> TextbookParser.stripDataHash(c.content()).length() <= 1000));
+        // 首段标题行的锚点被剥后，正文里不应再出现标记本身。
+        assertFalse(TextbookParser.stripDataHash(byHash(bundle, "long").content()).contains("long"));
+    }
+
+    @Test
     void retainsRawFrontmatterButExcludesItFromIndexedBody() throws Exception {
         String source = frontmatter(BOOK, LESSON) + "普通正文";
         writeLesson(BOOK, LESSON, source);
@@ -203,7 +241,7 @@ class TextbookParserTest {
         var field = TextbookParser.class.getDeclaredField("VERSION");
         field.setAccessible(true);
         String version = (String) field.get(null);
-        assertEquals("textbook-parser-v2", version);
+        assertEquals("textbook-parser-v3", version);
         // 相同输入重复解析指纹稳定；版本常量已随规则变更递增。
         assertEquals(bundle.fingerprint(), parse(emptyGraph()).fingerprint());
     }
@@ -216,6 +254,13 @@ class TextbookParserTest {
         Path path = temp.resolve("graph.json");
         Files.writeString(path, graph);
         return new TextbookParser().parse(temp, path);
+    }
+
+    /** 页面导入形态：标题行（含 {data-hash}）纳入分片正文，用于校验「先剥锚点再分片」。 */
+    private TextbookParser.Bundle parseKeepingAnchors(String graph) throws IOException {
+        Path path = temp.resolve("graph.json");
+        Files.writeString(path, graph);
+        return new TextbookParser(true).parse(temp, path);
     }
 
     private Path writeLesson(String book, String lesson, String source) throws IOException {

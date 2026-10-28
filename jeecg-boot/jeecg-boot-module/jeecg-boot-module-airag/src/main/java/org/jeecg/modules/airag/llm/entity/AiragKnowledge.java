@@ -104,10 +104,10 @@ public class AiragKnowledge implements Serializable {
     private java.lang.String status;
 
     /**
-     * 类型(knowledge知识 memory 记忆)
+     * 类型(knowledge知识库 textbook教材知识库 memory记忆库)
      */
     @Excel(name="类型(knowledge知识 memory 记忆)", width = 15)
-    @Schema(description = "类型(knowledge知识 memory 记忆)")
+    @Schema(description = "类型(knowledge知识库 textbook教材知识库 memory记忆库)")
     private java.lang.String type;
 
     /**

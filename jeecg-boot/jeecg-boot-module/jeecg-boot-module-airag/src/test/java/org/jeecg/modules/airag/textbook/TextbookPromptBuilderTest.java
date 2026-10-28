@@ -6,6 +6,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -67,6 +68,17 @@ class TextbookPromptBuilderTest {
     void systemPromptForbidsUsingKnowledgeOutsideTheProvidedChunks() {
         assertTrue(TextbookPromptBuilder.SYSTEM_PROMPT.contains("只使用【教材片段】中的内容作答"));
         assertTrue(TextbookPromptBuilder.SYSTEM_PROMPT.contains("不得当作教材原文陈述"));
+    }
+
+    @Test
+    void failedOrMissingClassificationDoesNotBecomeAGeneralRouteSuggestion() {
+        assertEquals("", TextbookPromptBuilder.buildRouteHint(null));
+        assertEquals("", TextbookPromptBuilder.buildRouteHint(Map.of()));
+        assertEquals("", TextbookPromptBuilder.buildRouteHint(Map.of("status", "failed", "category", "CHAPTER")));
+        assertFalse(TextbookPromptBuilder.buildToolUserMessage("问题", Map.of("status", "failed"))
+                .contains("【路由提示】"));
+        assertTrue(TextbookPromptBuilder.buildRouteHint(Map.of("category", "GENERAL", "status", "success"))
+                .contains("searchContent"), "成功分类为 GENERAL 时仍保留既有路由建议");
     }
 
     @Test

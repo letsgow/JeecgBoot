@@ -15,7 +15,9 @@
           <a-menu v-model:selectedKeys="selectedKeys" mode="vertical" style="border: none" :items="menuItems" @click="handleMenuClick" />
         </a-layout-sider>
         <a-layout-content :style="contentStyle">
-          <div v-if="selectedKey === 'document'">
+          <!-- 教材知识库：教材 Markdown 与知识图谱分类上传，替换普通文档管理 -->
+          <TextbookSourcePanel v-if="selectedKey === 'document' && type === 'textbook'" :knowledge-id="knowledgeId" />
+          <div v-if="selectedKey === 'document' && type !== 'textbook'">
             <div class="search-header" style="text-align: left;">
               <a-space align="center" wrap>
                 <a-input
@@ -39,7 +41,7 @@
               </a-space>
             </div>
             <a-row :span="24" class="knowledge-row">
-              <a-col :xxl="4" :xl="6" :lg="6" :md="6" :sm="12" :xs="24" v-if="!type || type==='knowledge'">
+              <a-col :xxl="4" :xl="6" :lg="6" :md="6" :sm="12" :xs="24" v-if="!type || type==='knowledge' || type==='textbook'">
                 <a-card class="add-knowledge-card" :bodyStyle="cardBodyStyle">
                   <span style="line-height: 18px;font-weight: 500;color:#676f83;font-size: 12px">
                     创建文档
@@ -272,6 +274,7 @@
   import AiragKnowledgeDocTextModal from './AiragKnowledgeDocTextModal.vue';
   import AiragKnowledgeDocChunkModal from './AiragKnowledgeDocChunkModal.vue';
   import AiTextDescModal from './AiTextDescModal.vue';
+  import TextbookSourcePanel from '@/views/super/airag/aitextbook/components/TextbookSourcePanel.vue';
   import { useMessage } from '@/hooks/web/useMessage';
   import { usePermission } from '/@/hooks/web/usePermission';
   import { LoadingOutlined } from '@ant-design/icons-vue';
@@ -296,6 +299,7 @@
       AiragKnowledgeDocTextModal,
       AiragKnowledgeDocChunkModal,
       AiTextDescModal,
+      TextbookSourcePanel,
       Loading,
     },
     emits: ['success', 'register'],

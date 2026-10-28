@@ -12,10 +12,14 @@ import org.jeecg.ai.factory.AiModelFactory;
 import org.jeecg.modules.airag.llm.entity.AiragModel;
 import org.jeecg.modules.airag.llm.handler.EmbeddingHandler;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.sql.*;
 import java.util.*;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import static dev.langchain4j.store.embedding.filter.MetadataFilterBuilder.metadataKey;
 
@@ -250,7 +254,10 @@ public final class TextbookImportService implements AutoCloseable {
                             .put("titlePath", section.titlePath()).put("modelKey", modelKey)
                             .put("startOffset", chunk.startOffset()).put("endOffset", chunk.endOffset());
                     if (section.dataHash() != null) metadata.put("dataHash", section.dataHash());
-                    return TextSegment.from(section.titlePath() + "\n\n" + chunk.content(), metadata);
+                    // 分片边界在解析阶段已按「先剥离 {data-hash} 锚点」计算；
+                    // MySQL 分片正文保留锚点 id，写入向量库的文本在此再去掉锚点标记。
+                    return TextSegment.from(section.titlePath() + "\n\n"
+                            + TextbookParser.stripDataHash(chunk.content()), metadata);
                 }).toList();
                 List<Embedding> vectors = embeddingModel.embedAll(segments).content();
                 if (vectors.size() != batch.size() || vectors.stream().anyMatch(v -> v.vector().length != dimension)) {
@@ -817,7 +824,13 @@ public final class TextbookImportService implements AutoCloseable {
                         + "target_id VARCHAR(128),payload LONGTEXT NOT NULL,PRIMARY KEY(import_id,id))",
                 "airag_textbook_graph_link (id BIGINT AUTO_INCREMENT PRIMARY KEY,import_id VARCHAR(36) NOT NULL,"
                         + "entity_id VARCHAR(128) NOT NULL,section_id VARCHAR(36),textbook_id VARCHAR(32),unit_id VARCHAR(32),"
-                        + "lesson_id VARCHAR(32),data_hash VARCHAR(128),status VARCHAR(24) NOT NULL,KEY import_links(import_id))");
+                        + "lesson_id VARCHAR(32),data_hash VARCHAR(128),status VARCHAR(24) NOT NULL,KEY import_links(import_id))",
+                // 页面「教材 / 知识图谱」分类分开上传的暂存区：构建时才把两类合并成一次导入。
+                "airag_textbook_source (id VARCHAR(36) PRIMARY KEY,knowledge_id VARCHAR(32) NOT NULL,tenant_id VARCHAR(32),"
+                        + "category VARCHAR(16) NOT NULL,filename VARCHAR(255) NOT NULL,textbook_id VARCHAR(32),"
+                        + "unit_id VARCHAR(32),lesson_id VARCHAR(32),content LONGTEXT NOT NULL,create_by VARCHAR(32),"
+                        + "create_time TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,"
+                        + "UNIQUE KEY source_file(knowledge_id,category,filename),KEY knowledge_category(knowledge_id,category))");
         for (String definition : definitions) execute("CREATE TABLE IF NOT EXISTS " + definition + suffix);
     }
 
@@ -912,6 +925,234 @@ public final class TextbookImportService implements AutoCloseable {
 
     private static String sha256(String input) throws Exception {
         return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(input.getBytes(StandardCharsets.UTF_8)));
+    }
+
+    // ==================== 页面「教材 / 知识图谱」分类上传与构建 ====================
+
+    /** 暂存分类：教材 Markdown。 */
+    public static final String SOURCE_CATEGORY_TEXTBOOK = "textbook";
+    /** 暂存分类：知识图谱 graph.json。 */
+    public static final String SOURCE_CATEGORY_GRAPH = "graph";
+
+    /** 教材 Markdown 文件名：19 位教材ID_19 位单元ID_19 位课时ID.md。 */
+    private static final Pattern SOURCE_FILENAME = Pattern.compile("(\\d{19})_(\\d{19})_(\\d{19})\\.md");
+    private static final String[] SOURCE_ID_KEYS = {"textbookId", "unitId", "lessonId"};
+
+    /**
+     * 保存上传的教材 Markdown 源文件。
+     *
+     * <p>按「知识库 + 分类 + 文件名」覆盖，重复上传同一课时不会产生多份。
+     * 文件名与 frontmatter 中的三个业务 ID 必须一致，否则拒绝。</p>
+     *
+     * @param files 上传的源文件（文件名 + 文本内容）
+     * @return 该知识库当前的教材文件清单
+     */
+    public List<Map<String, Object>> saveTextbookSources(List<TextbookSourceInput> files) throws Exception {
+        if (files == null || files.isEmpty()) throw new IllegalArgumentException("请选择要上传的教材 Markdown 文件");
+        createSchema();
+        for (TextbookSourceInput file : files) {
+            String filename = sourceFilename(file.filename());
+            String[] ids = lessonTuple(filename, file.content());
+            execute("INSERT INTO airag_textbook_source (id,knowledge_id,tenant_id,category,filename,textbook_id,"
+                            + "unit_id,lesson_id,content,create_by) VALUES (?,?,?,?,?,?,?,?,?,?)"
+                            + " ON DUPLICATE KEY UPDATE content=VALUES(content),textbook_id=VALUES(textbook_id),"
+                            + "unit_id=VALUES(unit_id),lesson_id=VALUES(lesson_id)",
+                    UUID.randomUUID().toString(), knowledgeId, tenantId, SOURCE_CATEGORY_TEXTBOOK, filename,
+                    ids[0], ids[1], ids[2], file.content(), currentUser());
+        }
+        return listSources(SOURCE_CATEGORY_TEXTBOOK);
+    }
+
+    /**
+     * 保存知识图谱 graph.json。
+     *
+     * <p>同一知识库只保留一份图谱，重新上传直接覆盖旧内容。</p>
+     *
+     * @param filename 原始文件名，仅用于展示
+     * @param content  graph.json 文本
+     * @return 保存后的图谱记录
+     */
+    public Map<String, Object> saveGraphSource(String filename, String content) throws Exception {
+        if (content == null || content.isBlank()) throw new IllegalArgumentException("知识图谱内容不能为空");
+        JSONObject root = JSON.parseObject(content);
+        if (root == null || root.get("entities") == null || root.get("relations") == null) {
+            throw new IllegalArgumentException("知识图谱必须是包含 entities 与 relations 的 JSON 对象");
+        }
+        createSchema();
+        execute("DELETE FROM airag_textbook_source WHERE knowledge_id=? AND category=?",
+                knowledgeId, SOURCE_CATEGORY_GRAPH);
+        execute("INSERT INTO airag_textbook_source (id,knowledge_id,tenant_id,category,filename,content,create_by)"
+                        + " VALUES (?,?,?,?,?,?,?)",
+                UUID.randomUUID().toString(), knowledgeId, tenantId, SOURCE_CATEGORY_GRAPH,
+                basename(filename),
+                content, currentUser());
+        List<Map<String, Object>> rows = listSources(SOURCE_CATEGORY_GRAPH);
+        return rows.isEmpty() ? Map.of() : rows.get(0);
+    }
+
+    /**
+     * 列出暂存的教材 / 图谱文件（不含正文）。
+     *
+     * @param category {@link #SOURCE_CATEGORY_TEXTBOOK}、{@link #SOURCE_CATEGORY_GRAPH} 或空（全部）
+     */
+    public List<Map<String, Object>> listSources(String category) throws SQLException {
+        createSchema();
+        return sourceRows(category, false);
+    }
+
+    /** 删除指定的暂存文件。 */
+    public void deleteSources(List<String> ids) throws SQLException {
+        if (ids == null || ids.isEmpty()) return;
+        createSchema();
+        String placeholders = String.join(",", Collections.nCopies(ids.size(), "?"));
+        List<Object> args = new ArrayList<>();
+        args.add(knowledgeId);
+        args.addAll(ids);
+        execute("DELETE FROM airag_textbook_source WHERE knowledge_id=? AND id IN (" + placeholders + ")",
+                args.toArray());
+    }
+
+    /** 清空某分类的暂存文件；category 为空时清空全部。 */
+    public void clearSources(String category) throws SQLException {
+        createSchema();
+        if (category == null || category.isBlank()) {
+            execute("DELETE FROM airag_textbook_source WHERE knowledge_id=?", knowledgeId);
+        } else {
+            execute("DELETE FROM airag_textbook_source WHERE knowledge_id=? AND category=?", knowledgeId, category);
+        }
+    }
+
+    /**
+     * 把当前暂存的「教材 + 知识图谱」合并成一个导入版本并构建向量索引。
+     *
+     * <p>与命令行不同：这里按页面上的分类分开上传，构建时再合并；
+     * 一次构建只能包含同一本教材，图谱为单份。解析时保留标题行中的
+     * {@code {data-hash="..."}} 锚点：MySQL 分片保留锚点 id，向量文本在
+     * {@link #importBundle} 中剥离。</p>
+     */
+    public Map<String, Object> buildFromSources() throws Exception {
+        createSchema();
+        List<Map<String, Object>> lessons = sourceRows(SOURCE_CATEGORY_TEXTBOOK, true);
+        if (lessons.isEmpty()) throw new IllegalArgumentException("请先上传教材 Markdown 源文件");
+        List<Map<String, Object>> graphs = sourceRows(SOURCE_CATEGORY_GRAPH, true);
+        if (graphs.isEmpty()) throw new IllegalArgumentException("请先上传知识图谱 graph.json");
+        Set<String> textbooks = new TreeSet<>();
+        for (Map<String, Object> lesson : lessons) {
+            textbooks.add(String.valueOf(lesson.get("textbookId")));
+        }
+        if (textbooks.size() != 1) {
+            throw new IllegalArgumentException("一次构建只能包含同一本教材，请清理不属于该教材的文件");
+        }
+        Path directory = Files.createTempDirectory("textbook-build-");
+        try {
+            for (Map<String, Object> lesson : lessons) {
+                Files.writeString(directory.resolve(String.valueOf(lesson.get("filename"))),
+                        String.valueOf(lesson.get("content")), StandardCharsets.UTF_8);
+            }
+            Path graphPath = directory.resolve("graph.json");
+            Files.writeString(graphPath, String.valueOf(graphs.get(0).get("content")), StandardCharsets.UTF_8);
+            // 页面导入保留标题行锚点（MySQL 分片保留 id），向量文本在入库前剥离。
+            TextbookParser.Bundle bundle = new TextbookParser(true).parse(directory, graphPath);
+            return importBundle(bundle);
+        } finally {
+            deleteDirectoryQuietly(directory);
+        }
+    }
+
+    private List<Map<String, Object>> sourceRows(String category, boolean withContent) throws SQLException {
+        boolean filterCategory = category != null && !category.isBlank();
+        String sql = "SELECT id,category,filename,textbook_id,unit_id,lesson_id,CHAR_LENGTH(content) size,create_time"
+                + (withContent ? ",content" : "")
+                + " FROM airag_textbook_source WHERE knowledge_id=?"
+                + (filterCategory ? " AND category=?" : "")
+                + " ORDER BY category,filename";
+        List<Map<String, Object>> rows = new ArrayList<>();
+        try (PreparedStatement statement = connection().prepareStatement(sql)) {
+            statement.setString(1, knowledgeId);
+            if (filterCategory) statement.setString(2, category);
+            try (ResultSet result = statement.executeQuery()) {
+                while (result.next()) {
+                    Map<String, Object> item = new LinkedHashMap<>();
+                    item.put("id", result.getString("id"));
+                    item.put("category", result.getString("category"));
+                    item.put("filename", result.getString("filename"));
+                    item.put("textbookId", result.getString("textbook_id"));
+                    item.put("unitId", result.getString("unit_id"));
+                    item.put("lessonId", result.getString("lesson_id"));
+                    item.put("size", result.getLong("size"));
+                    item.put("createTime", result.getTimestamp("create_time"));
+                    if (withContent) item.put("content", result.getString("content"));
+                    rows.add(item);
+                }
+            }
+        }
+        return rows;
+    }
+
+    /** 取文件名（去掉浏览器可能带上的相对路径），空时回退为 graph.json。 */
+    private static String basename(String name) {
+        if (name == null || name.isBlank()) return "graph.json";
+        String filename = name.replace('\\', '/');
+        int slash = filename.lastIndexOf('/');
+        return slash >= 0 ? filename.substring(slash + 1) : filename;
+    }
+
+    /** 取教材文件名并校验扩展名。 */
+    private static String sourceFilename(String name) {
+        if (name == null || name.isBlank()) throw new IllegalArgumentException("文件名不能为空");
+        String filename = basename(name);
+        if (!filename.toLowerCase().endsWith(".md")) {
+            throw new IllegalArgumentException("仅支持 .md 教材文件：" + filename);
+        }
+        return filename;
+    }
+
+    /** 校验文件名与 frontmatter 中的业务 ID 一致，返回 [textbookId, unitId, lessonId]。 */
+    private static String[] lessonTuple(String filename, String content) {
+        Matcher name = SOURCE_FILENAME.matcher(filename);
+        if (!name.matches()) {
+            throw new IllegalArgumentException(
+                    "教材文件名必须是「19位教材ID_19位单元ID_19位课时ID.md」：" + filename);
+        }
+        String[] ids = {name.group(1), name.group(2), name.group(3)};
+        String frontmatter = content == null ? "" : content;
+        for (int i = 0; i < ids.length; i++) {
+            if (!frontmatter.contains(SOURCE_ID_KEYS[i] + ": " + ids[i])
+                    && !frontmatter.contains(SOURCE_ID_KEYS[i] + ":" + ids[i])) {
+                throw new IllegalArgumentException(
+                        "文件 " + filename + " 的 frontmatter 缺少或与文件名不一致的 " + SOURCE_ID_KEYS[i]);
+            }
+        }
+        return ids;
+    }
+
+    /** 取当前登录用户，命令行走不到 Shiro 上下文时返回 null。 */
+    private static String currentUser() {
+        try {
+            Object principal = org.apache.shiro.SecurityUtils.getSubject().getPrincipal();
+            if (principal instanceof org.jeecg.common.system.vo.LoginUser user) {
+                return user.getUsername();
+            }
+        } catch (Exception ignored) {
+            // 无安全上下文时（例如命令行）不记录创建人
+        }
+        return null;
+    }
+
+    /** 递归删除构建用的临时目录，失败只忽略，不影响导入结果。 */
+    private static void deleteDirectoryQuietly(Path directory) {
+        if (directory == null) return;
+        try (var paths = Files.walk(directory)) {
+            paths.sorted(Comparator.reverseOrder()).forEach(path -> {
+                try {
+                    Files.deleteIfExists(path);
+                } catch (Exception ignored) {
+                    // 临时文件删除失败无需处理
+                }
+            });
+        } catch (Exception ignored) {
+            // 目录已不存在等情况直接忽略
+        }
     }
 
     /**

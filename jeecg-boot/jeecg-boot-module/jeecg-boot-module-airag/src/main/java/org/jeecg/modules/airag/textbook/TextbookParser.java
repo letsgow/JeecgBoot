@@ -44,8 +44,9 @@ public class TextbookParser {
      * 解析器版本参与指纹计算。任何影响产出的解析或映射规则变更都必须升版本，
      * 否则输入未变时指纹不变，导入会被判为 SKIPPED_UNCHANGED 而跳过重建。
      * v2：失效锚点不再生成 missing 映射。
+     * v3：分片前先剥离 {data-hash} 锚点（边界按清洗后正文计算），MySQL 分片仍保留锚点 id。
      */
-    private static final String VERSION = "textbook-parser-v2";
+    private static final String VERSION = "textbook-parser-v3";
     private static final Pattern FILENAME = Pattern.compile("(\\d{19})_(\\d{19})_(\\d{19})\\.md");
     private static final Pattern ID = Pattern.compile("\\d{19}");
     private static final Pattern HASH = Pattern.compile("\\{data-hash\\s*=\\s*(?:\"([^\"]+)\"|'([^']+)'|([^\\s}]+))\\s*}");
@@ -53,6 +54,27 @@ public class TextbookParser {
     private static final Pattern PARAGRAPH = Pattern.compile("\\r?\\n[ \\t]*\\r?\\n");
     private static final int CHUNK_SIZE = 1000;
     private static final int OVERLAP = 100;
+
+    /**
+     * 是否把标题行（含 `{data-hash="..."}` 锚点标记）纳入章节正文与分片正文。
+     *
+     * <p>页面导入使用 {@code true}：MySQL 分片正文保留锚点 id，
+     * 便于按 id 与图谱实体对应；真正写入向量库的文本会在入库前用
+     * {@link #stripDataHash(String)} 去掉锚点标记。分片边界始终按「剥离锚点后的正文」
+     * 计算（见 {@link #chunks(Section)}），锚点 id 不参与长度与段落判断，
+     * 但会通过 {@code rawIndexOf} 映射保留在 MySQL 分片正文里。</p>
+     *
+     * <p>默认为 {@code false}，保持命令行既有分片形态（标题行不进正文）。</p>
+     */
+    private final boolean keepHeadingInContent;
+
+    public TextbookParser() {
+        this(false);
+    }
+
+    public TextbookParser(boolean keepHeadingInContent) {
+        this.keepHeadingInContent = keepHeadingInContent;
+    }
 
     public record Bundle(List<Lesson> lessons, List<Section> sections, List<Chunk> chunks,
                          String graphJson, List<GraphLink> graphLinks, List<String> warnings,
@@ -97,6 +119,8 @@ public class TextbookParser {
         Map<Tuple, Map<String, List<Section>>> anchors = new HashMap<>();
         MessageDigest digest = sha256();
         fingerprintPart(digest, VERSION);
+        // 分片正文形态参与指纹：命令行与页面导入产出不同，避免互相判为未变更而跳过重建。
+        fingerprintPart(digest, Boolean.toString(keepHeadingInContent));
         for (Path file : files) {
             String filename = file.getFileName().toString();
             String markdown = Files.readString(file, StandardCharsets.UTF_8);
@@ -168,8 +192,8 @@ public class TextbookParser {
         return tuple;
     }
 
-    private static List<Section> sections(Lesson lesson, Tuple tuple, List<SourceLine> lines,
-                                           Map<String, List<Section>> anchors) throws IOException {
+    private List<Section> sections(Lesson lesson, Tuple tuple, List<SourceLine> lines,
+                                   Map<String, List<Section>> anchors) throws IOException {
         String source = lesson.markdown();
         int frontmatterEnd = 1;
         while (!lines.get(frontmatterEnd).text().trim().equals("---")) {
@@ -253,14 +277,73 @@ public class TextbookParser {
             int occurrence = mark.hash() == null ? 0 : anchors.getOrDefault(mark.hash(), List.of()).size();
             String sectionId = stableId("section", tuple,
                     mark.hash() == null ? "offset:" + mark.start() : "hash:" + mark.hash() + ":" + occurrence);
+            // 页面导入保留标题行（含 {data-hash="..."} 标记）作为正文起点，使 MySQL 分片保留锚点 id。
+            int contentStart = keepHeadingInContent ? mark.start() : mark.bodyStart();
             Section section = new Section(sectionId, lesson.id(), mark.hash(), mark.title(), mark.level(),
-                    parent == null ? null : parent.id(), result.size(), mark.bodyStart(), end,
-                    source.substring(mark.bodyStart(), end), titlePath);
+                    parent == null ? null : parent.id(), result.size(), contentStart, end,
+                    source.substring(contentStart, end), titlePath);
             if (mark.hash() != null) anchors.computeIfAbsent(mark.hash(), ignored -> new ArrayList<>()).add(section);
             result.add(section);
             parents.addLast(section);
         }
         return result;
+    }
+
+    /**
+     * 去掉正文里的 `{data-hash="..."}` 锚点标记，供写入向量库前调用。
+     *
+     * <p>MySQL 分片正文保留锚点 id，只有向量文本剥离，
+     * 避免锚点字符串进入语义向量、干扰检索。</p>
+     *
+     * @param text 原始正文，可为 null
+     * @return 去掉锚点标记（连同标记前的水平空白）后的文本
+     */
+    public static String stripDataHash(String text) {
+        if (text == null || text.isEmpty()) {
+            return text;
+        }
+        return withoutAnchors(text).clean();
+    }
+
+    /**
+     * 剥离锚点后的正文，以及「清洗后下标 -> 原文下标」的映射。
+     *
+     * <p>分片按清洗后的正文计算边界（id 不参与长度与换行判断），
+     * 写回 MySQL 时再用 {@code rawIndexOf} 还原成原文坐标，
+     * 使 MySQL 分片正文仍然保留 `{data-hash="..."}` 锚点 id。</p>
+     *
+     * @param clean      剥离锚点后的正文
+     * @param rawIndexOf 长度 clean.length()+1；rawIndexOf[i] 为 clean 第 i 个字符在原文中的下标，
+     *                   末位映射到原文长度
+     */
+    private record AnchoredText(String clean, int[] rawIndexOf) { }
+
+    /** 移除锚点标记及其前面的水平空白，并记录清洗后字符到原文位置的映射。 */
+    private static AnchoredText withoutAnchors(String raw) {
+        boolean[] removed = new boolean[raw.length()];
+        Matcher matcher = HASH.matcher(raw);
+        while (matcher.find()) {
+            int anchorStart = matcher.start();
+            // 一并吃掉锚点前的空格/制表符，避免清洗后留下「标题 」这样的尾随空白。
+            while (anchorStart > 0 && !removed[anchorStart - 1]
+                    && (raw.charAt(anchorStart - 1) == ' ' || raw.charAt(anchorStart - 1) == '\t')) {
+                anchorStart--;
+            }
+            for (int index = anchorStart; index < matcher.end(); index++) {
+                removed[index] = true;
+            }
+        }
+        StringBuilder clean = new StringBuilder(raw.length());
+        int[] rawIndexOf = new int[raw.length() + 1];
+        int position = 0;
+        for (int index = 0; index < raw.length(); index++) {
+            if (!removed[index]) {
+                rawIndexOf[position++] = index;
+                clean.append(raw.charAt(index));
+            }
+        }
+        rawIndexOf[position] = raw.length();
+        return new AnchoredText(clean.toString(), rawIndexOf);
     }
 
     private static Mark mark(int start, int bodyStart, int level, String title) {
@@ -274,9 +357,20 @@ public class TextbookParser {
     }
 
     private static List<Chunk> chunks(Section section) {
-        String text = section.content();
+        String raw = section.content();
         List<Chunk> result = new ArrayList<>();
+        if (raw.isBlank()) {
+            return result;
+        }
+        // 先剥离 {data-hash="..."} 锚点，再按同一套段落规则分片：
+        // 锚点 id 不参与长度与换行判断，避免把 id 当正文切进某个分片。
+        AnchoredText anchored = withoutAnchors(raw);
+        String text = anchored.clean();
+        int[] rawIndexOf = anchored.rawIndexOf();
         if (text.isBlank()) {
+            // 极端情况：正文只剩锚点标记，仍按一个分片覆盖全文，保证偏移连续。
+            result.add(new Chunk(stableId("chunk", section.id(), 0, raw.length()), section.id(), 0,
+                    0, raw.length(), raw));
             return result;
         }
         int start = 0;
@@ -299,8 +393,11 @@ public class TextbookParser {
                     end--;
                 }
             }
-            result.add(new Chunk(stableId("chunk", section.id(), start, end), section.id(), result.size(),
-                    start, end, text.substring(start, end)));
+            // 边界在清洗后坐标上确定，这里还原成原文坐标：MySQL 分片正文保留锚点 id。
+            int rawStart = rawIndexOf[start];
+            int rawEnd = end == text.length() ? raw.length() : rawIndexOf[end];
+            result.add(new Chunk(stableId("chunk", section.id(), rawStart, rawEnd), section.id(), result.size(),
+                    rawStart, rawEnd, raw.substring(rawStart, rawEnd)));
             coveredEnd = end;
             if (end == text.length()) {
                 break;

@@ -37,9 +37,24 @@ python3 jeecg-boot/import_textbook.py --self-test
 
 教材问答是独立链路，不经过现有 AI 应用的对话流程，不读写会话表，也不改动 `AiragChatService`。
 
+### 意图分类
+
+网页问答用大模型做语义分类（`TextbookSemanticIntentClassifier`），只依据**本轮问题**判断两件事：
+
+- `category`：`LOCAL_FACT`、`CHAPTER`、`GLOBAL`、`GENERAL` 四选一。
+- `contextDependent`：仅凭这一句能否独立理解问题（是否缺上文、是否含指代）。
+
+分类请求不带历史、应用业务提示词、教材内容、检索结果和工具，只发一条分类规则加原始问题；沿用 `appId` 对应应用的 `modelId`，单次请求，温度 0、输出上限 128 tokens、超时 15 秒，不重试。因此每次提问会多消耗一次模型调用的 token，输入基本只有问题本身，输出只有两个字段。
+
+`contextDependent` **目前只做传递**：不参与选择历史、改写问题、路由或拼装回答提示词，留给后续接入。分类结果通过 SSE 的 `intent` 事件返回，调试面板会显示「依赖上下文：是/否/未知」。
+
+分类失败（超时、请求出错、返回不是完整的单个 JSON 对象、枚举或布尔类型不合法）时返回 `status=failed`，`category` 与 `contextDependent` 均为 `null`，本轮**不附加路由提示**，继续原有回答链，不回退关键词规则。模型返回原文和异常细节不写入日志。
+
+关键词规则分类（`TextbookIntentClassifier`）仍保留给命令行与固定检索路径使用，网页问答已不再调用它。
+
 ### 检索由模型自主决定
 
-规则分类（`TextbookIntentClassifier`）**只作为路由提示**写进消息，不再决定走哪条检索路径。真正决定检索什么、检索几次的是模型自己：
+分类结果**只作为路由提示**写进消息，不决定走哪条检索路径。真正决定检索什么、检索几次的是模型自己：
 
 | 工具 | 用途 |
 | --- | --- |
@@ -72,9 +87,11 @@ Content-Type: application/json
 {"question":"孤僻的定义是什么","knowledgeId":"2110277173271003137","appId":"2110623607551897602","sectionId":"可选"}
 ```
 
-SSE 事件：`intent`（路由提示）、`tool`（工具调用轨迹）、`message`（回答片段）、`done`（完成）、`error`（错误）。
+SSE 事件：`intent`（语义分类结果）、`tool`（工具调用轨迹）、`message`（回答片段）、`done`（完成）、`error`（错误）。
 
-`intent` 只是分类器给出的建议，模型可以忽略；实际检索过程看 `tool` 事件。
+`intent` 形如 `{"category":"CHAPTER","contextDependent":false,"status":"success","reason":"大模型语义分类"}`；分类失败时为 `{"category":null,"contextDependent":null,"status":"failed","reason":"分类请求失败"}`，失败原因只说明结构问题，不回传模型原文。
+
+`intent` 只是分类器给出的建议，模型可以忽略；实际检索过程看 `tool` 事件。`contextDependent` 暂不参与任何处理。
 
 `tool` 事件里**只带分片标识**（chunkId、sectionId、titlePath、lessonId、dataHash、score），不带正文，
 避免 SSE 事件过大。检索失败或返回为空时改为带 `resultPreview` 文本，便于直接看到原因。

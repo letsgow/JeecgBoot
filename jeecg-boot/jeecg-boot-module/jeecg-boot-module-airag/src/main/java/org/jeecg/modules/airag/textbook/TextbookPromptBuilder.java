@@ -72,10 +72,11 @@ public final class TextbookPromptBuilder {
     /**
      * 工具模式下的用户消息：只给问题与路由提示，不预注入检索结果。
      *
-     * <p>路由提示来自规则分类，措辞是建议而非命令，模型可以自行判断是否采纳。</p>
+     * <p>路由提示来自分类结果，措辞是建议而非命令，模型可以自行判断是否采纳。
+     * contextDependent 随 intent 传入，但暂不注入提示词或参与路由。</p>
      *
      * @param question 用户问题
-     * @param intent   规则分类结果，可为空
+     * @param intent   分类结果，可为空；分类失败时不附加建议
      */
     public static String buildToolUserMessage(String question, Map<String, Object> intent) {
         StringBuilder prompt = new StringBuilder();
@@ -88,13 +89,13 @@ public final class TextbookPromptBuilder {
     }
 
     /**
-     * 把规则分类翻译成一句建议，而不是硬性指令。
+     * 把分类翻译成一句建议，而不是硬性指令。
      *
      * <p>命中特定场景时给模型一个起点建议，同时明确告知「走不通就换」，
      * 避免模型被错误的分类带偏。</p>
      */
     static String buildRouteHint(Map<String, Object> intent) {
-        if (intent == null) return "";
+        if (intent == null || "failed".equals(intent.get("status")) || intent.get("category") == null) return "";
         String category = String.valueOf(intent.get("category"));
         return switch (category) {
             case "CHAPTER" -> "这个问题看起来与某个章节相关。建议先用 findSectionByTitle 定位章节，"

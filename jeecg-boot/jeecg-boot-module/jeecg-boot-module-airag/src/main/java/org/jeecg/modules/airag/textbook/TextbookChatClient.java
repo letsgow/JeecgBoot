@@ -96,7 +96,7 @@ public final class TextbookChatClient {
      * <p>顺序为：应用提示词 → 工具模式教材约束 → 历史轮次 → 本轮问题（含路由提示）。
      * 与固定流程的区别在于最后一条消息只带问题与建议，不带检索片段。</p>
      *
-     * @param intent   规则分类结果，作为路由提示写入消息，可为空
+     * @param intent   分类结果，类别作为路由提示；contextDependent 只传递，暂不使用，可为空
      * @param appPrompt 应用提示词，可为空
      * @param history  历史消息，可为空
      */
@@ -139,7 +139,7 @@ public final class TextbookChatClient {
      * 绑定 {@link ToolProvider}，模型才会在需要时自动发起工具调用并读取结果。
      * 这样命令行与 Web 两条链路看到同样的检索行为。</p>
      *
-     * @param intent 规则分类结果，作为路由提示传入，可为空
+     * @param intent 分类结果，作为路由提示传入，可为空
      */
     public static String completeWithTools(TextbookImportService service,
                                            TextbookAgentResolver.ResolvedAgent agent,

@@ -115,7 +115,7 @@ public class AiragKnowledgeController {
             return Result.error("未找到对应数据");
         }
         String oldEmbedId = airagKnowledgeEntity.getEmbedId();
-        if(oConvertUtils.isEmpty(airagKnowledgeEntity.getType())) {
+        if(oConvertUtils.isEmpty(airagKnowledge.getType()) && oConvertUtils.isEmpty(airagKnowledgeEntity.getType())) {
             airagKnowledge.setType(LLMConsts.KNOWLEDGE_TYPE_KNOWLEDGE);
         }
         airagKnowledgeService.updateById(airagKnowledge);

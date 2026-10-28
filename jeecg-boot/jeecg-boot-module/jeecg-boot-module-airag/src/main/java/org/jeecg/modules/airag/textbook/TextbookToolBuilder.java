@@ -288,8 +288,11 @@ public final class TextbookToolBuilder {
         compact.put("dataHash", hit.get("dataHash"));
         compact.put("score", hit.get("score"));
         Object content = hit.get("content");
-        if (content instanceof String text && text.length() > MAX_CONTENT_CHARS) {
-            compact.put("content", text.substring(0, MAX_CONTENT_CHARS) + "…（已截断）");
+        if (content instanceof String text) {
+            // MySQL 分片保留了 {data-hash="..."} 锚点，但模型只需正文，这里剥离后再截断。
+            String cleaned = TextbookParser.stripDataHash(text);
+            compact.put("content", cleaned.length() > MAX_CONTENT_CHARS
+                    ? cleaned.substring(0, MAX_CONTENT_CHARS) + "…（已截断）" : cleaned);
         } else {
             compact.put("content", content);
         }

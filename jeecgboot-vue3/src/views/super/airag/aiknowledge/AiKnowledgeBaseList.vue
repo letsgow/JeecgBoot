@@ -17,6 +17,17 @@
               <JInput v-model:value="queryParam.name" placeholder="请输入知识库名称" />
             </a-form-item>
           </a-col>
+          <a-col :xl="7" :lg="7" :md="8" :sm="24">
+            <a-form-item name="type" label="类型">
+              <a-select
+                v-model:value="queryParam.type"
+                :options="knowledgeTypeOptions"
+                placeholder="全部类型"
+                allow-clear
+                @change="searchQuery"
+              />
+            </a-form-item>
+          </a-col>
           <a-col :xl="6" :lg="7" :md="8" :sm="24">
             <span style="float: left; overflow: hidden" class="table-page-search-submitButtons">
               <a-col :lg="6">
@@ -38,7 +49,7 @@
           </div>
         </a-card>
       </a-col>
-      <a-col v-if="knowledgeList && knowledgeList.length>0" :xxl="4" :xl="6" :lg="6" :md="6" :sm="12" :xs="24" v-for="item in knowledgeList">
+      <a-col :xxl="4" :xl="6" :lg="6" :md="6" :sm="12" :xs="24" v-for="item in knowledgeList" :key="item.id">
         <a-card class="knowledge-card pointer" @click="handleDocClick(item)">
           <div class="knowledge-header">
             <div class="flex">
@@ -53,12 +64,13 @@
             <span>{{ item.descr || '暂无描述' }}</span>
           </div>
           <div class="knowledge-footer flex" style="justify-content: space-between">
-            <div style="width: calc(100% - 60px)" class="ellipsis">
+            <div class="knowledge-footer-model ellipsis">
               <Icon class="knowledge-footer-icon" icon="ant-design:deployment-unit-outlined" size="14"></Icon>
               <span :title="item.embedId_dictText">{{ item.embedId_dictText }}</span>
             </div>
-            <div>
+            <div class="knowledge-footer-type">
               <a-tag v-if="item.type == 'memory'" color="orange" class="tag-style">记忆库</a-tag>
+              <a-tag v-else-if="item.type == 'textbook'" color="green" class="tag-style">教材知识库</a-tag>
               <a-tag v-else color="blue" class="tag-style">知识库</a-tag>
             </div>
           </div>
@@ -106,7 +118,7 @@
       :show-total="() => `共${total}条` "
     />
     <!--添加知识库弹窗-->
-    <KnowledgeBaseModal @register="registerModal" @success="reload"></KnowledgeBaseModal>
+    <KnowledgeBaseModal @register="registerModal" @success="searchQuery"></KnowledgeBaseModal>
     <!-- 知识库文档弹窗 -->
     <AiragKnowledgeDocListModal @register="docListRegister"></AiragKnowledgeDocListModal>
   </div>
@@ -116,6 +128,7 @@
   import { reactive, ref } from 'vue';
   import { useModal } from '/@/components/Modal';
   import { deleteModel, list, rebuild } from './AiKnowledgeBase.api';
+  import { knowledgeTypeOptions } from './AiKnowledgeBase.data';
   import { doDeleteAllDoc } from "./AiKnowledgeBase.api.util";
   import { Pagination } from 'ant-design-vue';
   import JInput from '@/components/Form/src/jeecg/components/JInput.vue';
@@ -154,7 +167,7 @@
       //可选择的页数
       const pageSizeOptions = ref<any>(['10', '20', '30']);
       //查询参数
-      const queryParam = reactive<any>({});
+      const queryParam = reactive<{ name: string; type?: string }>({ name: '', type: undefined });
       //查询区域label宽度
       const labelCol = reactive({
         xs: 24,
@@ -261,7 +274,6 @@
        */
       function searchReset() {
         formRef.value.resetFields();
-        queryParam.createBy = '';
         pageNo.value = 1;
         //刷新数据
         reload();
@@ -312,6 +324,7 @@
         searchQuery,
         searchReset,
         queryParam,
+        knowledgeTypeOptions,
         labelCol,
         wrapperCol,
         formRef,
@@ -397,6 +410,14 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     margin-top: 16px;
+    .knowledge-footer-model {
+      flex: 1;
+      min-width: 0;
+      margin-right: 8px;
+    }
+    .knowledge-footer-type {
+      flex-shrink: 0;
+    }
     .knowledge-footer-icon{
       position: relative;
       top: 2px
