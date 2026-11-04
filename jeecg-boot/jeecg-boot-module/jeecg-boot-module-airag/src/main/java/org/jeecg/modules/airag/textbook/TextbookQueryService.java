@@ -5,9 +5,11 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 教材目录、章节、图谱的只读查询。
@@ -19,6 +21,8 @@ public final class TextbookQueryService {
     private static final int DEFAULT_LIMIT = 20;
     private static final int MAX_LIMIT = 60;
     private static final int DEFAULT_SECTION_CHARS = 4000;
+    /** 单次顺序读取的字符预算：上下文保护上限，而不是精确 token 数。 */
+    static final int READ_BUDGET_CHARS = 12000;
 
     private final Connection mysql;
     private final String knowledgeId;
@@ -28,6 +32,105 @@ public final class TextbookQueryService {
         this.mysql = mysql;
         this.knowledgeId = knowledgeId;
         this.runId = runId;
+    }
+
+    /** 全书标题一次性读取，无深度或条数截断；排序与既有目录查询一致。 */
+    private List<TextbookOutline.Entry> bookOutlineEntries() throws SQLException {
+        List<TextbookOutline.Entry> entries = new ArrayList<>();
+        try (PreparedStatement statement = mysql.prepareStatement("SELECT s.id,s.parent_id,s.title,s.title_path,"
+                + "s.level,l.lesson_id FROM airag_textbook_section s JOIN airag_textbook_lesson l"
+                + " ON l.import_id=s.import_id AND l.id=s.lesson_record_id WHERE s.import_id=?"
+                + " ORDER BY l.filename,s.ordinal,s.id")) {
+            statement.setString(1, runId);
+            try (ResultSet rows = statement.executeQuery()) {
+                while (rows.next()) {
+                    entries.add(new TextbookOutline.Entry(rows.getString("id"), rows.getString("parent_id"),
+                            rows.getString("title"), rows.getString("title_path"),
+                            rows.getString("lesson_id"), rows.getInt("level")));
+                }
+            }
+        }
+        return entries;
+    }
+
+    public String getBookOutline() throws SQLException {
+        return TextbookOutline.render(bookOutlineEntries());
+    }
+
+    public Map<String, Object> resolveSections(String keyword, int limit) throws SQLException {
+        return TextbookOutline.resolve(bookOutlineEntries(), keyword, clamp(limit));
+    }
+
+    /** 顺序读取原始章节正文，而非有重叠的向量分片；不依赖向量索引。 */
+    public Map<String, Object> readSectionTree(String sectionId, int offset, int maxChars) throws SQLException {
+        Map<String, Object> meta = getSectionMeta(sectionId);
+        if (meta == null) throw new IllegalArgumentException("章节不存在：" + sectionId);
+        List<String> ids = collectSectionIds(sectionId);
+        List<Map<String, Object>> bodies = new ArrayList<>();
+        String placeholders = String.join(",", java.util.Collections.nCopies(ids.size(), "?"));
+        try (PreparedStatement statement = mysql.prepareStatement("SELECT s.id,s.title_path,s.content,l.lesson_id"
+                + " FROM airag_textbook_section s JOIN airag_textbook_lesson l"
+                + " ON l.import_id=s.import_id AND l.id=s.lesson_record_id WHERE s.import_id=?"
+                + " AND s.id IN (" + placeholders + ") ORDER BY l.filename,s.ordinal,s.id")) {
+            statement.setString(1, runId);
+            for (int i = 0; i < ids.size(); i++) statement.setString(i + 2, ids.get(i));
+            try (ResultSet rows = statement.executeQuery()) {
+                while (rows.next()) {
+                    Map<String, Object> body = new LinkedHashMap<>();
+                    body.put("sectionId", rows.getString("id"));
+                    body.put("titlePath", rows.getString("title_path"));
+                    body.put("lessonId", rows.getString("lesson_id"));
+                    body.put("content", rows.getString("content"));
+                    bodies.add(body);
+                }
+            }
+        }
+        Map<String, Object> result = sectionPage(bodies, offset, maxChars);
+        result.put("sectionId", sectionId);
+        result.put("titlePath", meta.get("titlePath"));
+        result.put("sectionCount", ids.size());
+        return result;
+    }
+
+    /** 字符预算是上下文保护上限，并非精确 token 计数；nextOffset 保证超长单节点也能续读。 */
+    static Map<String, Object> sectionPage(List<Map<String, Object>> bodies, int offset, int maxChars) {
+        int budget = maxChars <= 0 ? READ_BUDGET_CHARS : Math.max(2, Math.min(maxChars, 20000));
+        StringBuilder text = new StringBuilder();
+        List<Integer> starts = new ArrayList<>();
+        for (Map<String, Object> body : bodies) {
+            starts.add(text.length());
+            text.append("## ").append(body.get("titlePath")).append('\n');
+            text.append(TextbookParser.stripDataHash(java.util.Objects.toString(body.get("content"), "")))
+                    .append("\n\n");
+        }
+        if (offset < 0 || offset > text.length()) throw new IllegalArgumentException("offset 超出章节正文范围");
+        if (offset > 0 && offset < text.length() && Character.isLowSurrogate(text.charAt(offset))
+                && Character.isHighSurrogate(text.charAt(offset - 1))) {
+            throw new IllegalArgumentException("offset 不能截断 Unicode 字符，请使用返回的 nextOffset");
+        }
+        int end = (int) Math.min((long) offset + budget, text.length());
+        if (end > offset && end < text.length() && Character.isHighSurrogate(text.charAt(end - 1))
+                && Character.isLowSurrogate(text.charAt(end))) end--;
+        List<Map<String, Object>> sources = new ArrayList<>();
+        for (int i = 0; i < bodies.size(); i++) {
+            int bodyEnd = i + 1 < starts.size() ? starts.get(i + 1) : text.length();
+            if (starts.get(i) >= end || bodyEnd <= offset) continue;
+            Map<String, Object> source = new LinkedHashMap<>();
+            for (String key : List.of("sectionId", "titlePath", "lessonId")) source.put(key, bodies.get(i).get(key));
+            sources.add(source);
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("mode", "sequential");
+        result.put("content", text.substring(offset, end));
+        result.put("sources", sources);
+        result.put("offset", offset);
+        result.put("returnedChars", end - offset);
+        result.put("totalChars", text.length());
+        result.put("charBudget", budget);
+        result.put("truncated", end < text.length());
+        result.put("coverage", offset == 0 && end == text.length() ? "full" : "partial");
+        if (end < text.length()) result.put("nextOffset", end);
+        return result;
     }
 
     /** 目录树：按课时或父节点分页读取标题节点，不含正文。 */
@@ -69,6 +172,132 @@ public final class TextbookQueryService {
                 }
             }
         }
+        return result;
+    }
+
+    /**
+     * 目录工具专用查询：默认返回「顶层 + 其直接子节点」两层，传入 {@code parentId} 时只返回该节点的直接子节点。
+     *
+     * <p>按父子关系限定深度，不依赖 Markdown 标题级别。范围内仍按文档顺序取前 N 条，
+     * 超限通过 {@code truncated} 显式标记；更深的层级可用 {@code sectionId} 继续下钻。</p>
+     *
+     * @param lessonId 可选，限定某个课时
+     * @param parentId 可选，留空时返回顶层及其直接子节点
+     * @param limit    返回节点数上限，超出时 {@code truncated} 为 true
+     * @return {@code {nodes, returned, total, truncated}}
+     */
+    public Map<String, Object> outlineNodesForTool(String lessonId, String parentId, Integer limit)
+            throws SQLException {
+        int size = clamp(limit);
+        List<Object> params = new ArrayList<>();
+        params.add(runId);
+        StringBuilder sql = new StringBuilder("SELECT s.id,s.title,s.level,s.title_path,l.lesson_id"
+                + " FROM airag_textbook_section s"
+                + " JOIN airag_textbook_lesson l ON l.import_id=s.import_id AND l.id=s.lesson_record_id"
+                + " WHERE s.import_id=?");
+        sql.append(outlineScope(runId, lessonId, parentId, params));
+        sql.append(" ORDER BY l.filename, s.ordinal LIMIT ?");
+        params.add(size);
+        List<Map<String, Object>> nodes = new ArrayList<>();
+        try (PreparedStatement statement = mysql.prepareStatement(sql.toString())) {
+            bind(statement, params);
+            try (ResultSet rows = statement.executeQuery()) {
+                while (rows.next()) {
+                    nodes.add(outlineNode(rows.getString("id"), rows.getString("title"), rows.getInt("level"),
+                            rows.getString("title_path"), rows.getString("lesson_id")));
+                }
+            }
+        }
+        markHasChildren(nodes);
+        return outlineResponse(nodes, countOutlineNodes(lessonId, parentId));
+    }
+
+    /**
+     * 目录范围：留空 {@code parentId} 时取「顶层 + 其直接子节点」，否则只取该节点的直接子节点。
+     *
+     * <p>两层用子查询表达而不是递归查询，避免不同数据库对递归语法的兼容差异。</p>
+     *
+     * @param params 追加本范围需要绑定的参数，顺序与拼出的 SQL 一致
+     */
+    static String outlineScope(String runId, String lessonId, String parentId, List<Object> params) {
+        StringBuilder scope = new StringBuilder();
+        if (parentId == null || parentId.isBlank()) {
+            scope.append(" AND (s.parent_id IS NULL OR s.parent_id IN (SELECT p.id FROM")
+                    .append(" airag_textbook_section p WHERE p.import_id=? AND p.parent_id IS NULL))");
+            params.add(runId);
+        } else {
+            scope.append(" AND s.parent_id=?");
+            params.add(parentId);
+        }
+        if (lessonId != null && !lessonId.isBlank()) {
+            scope.append(" AND l.lesson_id=?");
+            params.add(lessonId);
+        }
+        return scope.toString();
+    }
+
+    /** 同一范围下的节点总数，用于判断是否被截断。 */
+    private long countOutlineNodes(String lessonId, String parentId) throws SQLException {
+        List<Object> params = new ArrayList<>();
+        params.add(runId);
+        StringBuilder sql = new StringBuilder("SELECT COUNT(*) FROM airag_textbook_section s"
+                + " JOIN airag_textbook_lesson l ON l.import_id=s.import_id AND l.id=s.lesson_record_id"
+                + " WHERE s.import_id=?");
+        sql.append(outlineScope(runId, lessonId, parentId, params));
+        try (PreparedStatement statement = mysql.prepareStatement(sql.toString())) {
+            bind(statement, params);
+            try (ResultSet rows = statement.executeQuery()) {
+                return rows.next() ? rows.getLong(1) : 0L;
+            }
+        }
+    }
+
+    /** 一次性标出哪些节点还有下级：让模型不必对叶子节点发起注定为空的下钻。 */
+    private void markHasChildren(List<Map<String, Object>> nodes) throws SQLException {
+        if (nodes.isEmpty()) {
+            return;
+        }
+        StringBuilder sql = new StringBuilder("SELECT DISTINCT parent_id FROM airag_textbook_section"
+                + " WHERE import_id=? AND parent_id IN (");
+        sql.append("?,".repeat(nodes.size()));
+        sql.setLength(sql.length() - 1);
+        sql.append(")");
+        Set<String> parentsWithChildren = new HashSet<>();
+        try (PreparedStatement statement = mysql.prepareStatement(sql.toString())) {
+            statement.setString(1, runId);
+            for (int i = 0; i < nodes.size(); i++) {
+                statement.setString(i + 2, String.valueOf(nodes.get(i).get("sectionId")));
+            }
+            try (ResultSet rows = statement.executeQuery()) {
+                while (rows.next()) {
+                    parentsWithChildren.add(rows.getString(1));
+                }
+            }
+        }
+        for (Map<String, Object> node : nodes) {
+            node.put("hasChildren", parentsWithChildren.contains(String.valueOf(node.get("sectionId"))));
+        }
+    }
+
+    /** 保留定位、引用及课时筛选字段，不下发 dataHash、ordinal、parentId、textbookId、unitId。 */
+    static Map<String, Object> outlineNode(String sectionId, String title, int level, String titlePath,
+                                          String lessonId) {
+        Map<String, Object> item = new LinkedHashMap<>();
+        item.put("sectionId", sectionId);
+        item.put("title", title);
+        item.put("level", level);
+        item.put("titlePath", titlePath);
+        item.put("lessonId", lessonId);
+        return item;
+    }
+
+    /** 组装目录工具的返回体；截断必须显式告知，否则模型会把「本层的前 N 条」当成完整目录。 */
+    static Map<String, Object> outlineResponse(List<Map<String, Object>> nodes, long total) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("nodes", nodes);
+        result.put("returned", nodes.size());
+        result.put("total", total);
+        result.put("truncated", total > nodes.size());
         return result;
     }
 

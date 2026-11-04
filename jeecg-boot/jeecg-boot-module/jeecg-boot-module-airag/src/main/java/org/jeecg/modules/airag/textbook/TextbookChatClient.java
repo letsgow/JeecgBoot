@@ -2,7 +2,6 @@ package org.jeecg.modules.airag.textbook;
 
 import com.alibaba.fastjson.JSONObject;
 import dev.langchain4j.agent.tool.ToolSpecification;
-import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.SystemMessage;
 import dev.langchain4j.data.message.UserMessage;
@@ -29,11 +28,6 @@ import java.util.Map;
  */
 public final class TextbookChatClient {
 
-    /** 历史消息最多回传给模型的条数，超出只保留最近的。 */
-    static final int MAX_HISTORY_MESSAGES = 10;
-    /** 助手角色标识，其余一律按用户消息处理。 */
-    private static final String ASSISTANT_ROLE = "assistant";
-
     private TextbookChatClient() {
     }
 
@@ -43,72 +37,41 @@ public final class TextbookChatClient {
      * <p>提示词两段并存：应用的业务提示词在前，教材防编造约束在后。
      * 这样在页面上调整业务提示词不会破坏「只依据片段作答」等硬约束。</p>
      *
+     * <p>顺序为：应用提示词 → 教材约束 → 本轮问题（含检索片段）。不再回传历史轮次：
+     * 多轮记忆由模型服务端自己维护，服务端再拼一遍会让同一段对话被重复注入。</p>
+     *
      * @param appPrompt 应用提示词，可为空；为空时只注入教材约束
      */
     public static List<ChatMessage> buildMessages(String question, Map<String, Object> retrieval,
                                                   String appPrompt) {
-        return buildMessages(question, retrieval, appPrompt, null);
-    }
-
-    /**
-     * 组装带历史对话的对话消息，用于多轮追问。
-     *
-     * <p>顺序为：应用提示词 → 教材约束 → 历史轮次 → 本轮问题（含检索片段）。
-     * 历史只保留最近 {@link #MAX_HISTORY_MESSAGES} 条，避免上下文无限增长。</p>
-     *
-     * @param history 历史消息，可为空；role 为 assistant 的按模型回复处理
-     */
-    public static List<ChatMessage> buildMessages(String question, Map<String, Object> retrieval,
-                                                  String appPrompt,
-                                                  List<TextbookAskParams.HistoryMessage> history) {
         List<ChatMessage> messages = new ArrayList<>();
         // 纯空白提示词会让 SystemMessage 构造失败，因此按空白判断而非仅判空
         if (isNotBlank(appPrompt)) {
             messages.add(SystemMessage.from(appPrompt));
         }
         messages.add(SystemMessage.from(TextbookPromptBuilder.SYSTEM_PROMPT));
-        messages.addAll(buildHistoryMessages(history));
         messages.add(UserMessage.from(TextbookPromptBuilder.buildUserMessage(question, retrieval)));
-        return messages;
-    }
-
-    /** 只取最近若干条历史，且跳过空内容，避免污染上下文。 */
-    static List<ChatMessage> buildHistoryMessages(List<TextbookAskParams.HistoryMessage> history) {
-        if (history == null || history.isEmpty()) return List.of();
-        List<TextbookAskParams.HistoryMessage> recent = history.size() > MAX_HISTORY_MESSAGES
-                ? history.subList(history.size() - MAX_HISTORY_MESSAGES, history.size())
-                : history;
-        List<ChatMessage> messages = new ArrayList<>();
-        for (TextbookAskParams.HistoryMessage item : recent) {
-            if (item == null || !isNotBlank(item.content())) continue;
-            if (ASSISTANT_ROLE.equalsIgnoreCase(item.role())) {
-                messages.add(AiMessage.from(item.content()));
-            } else {
-                messages.add(UserMessage.from(item.content()));
-            }
-        }
         return messages;
     }
 
     /**
      * 工具模式下的消息组装：不预注入检索结果，由模型调用工具自行获取。
      *
-     * <p>顺序为：应用提示词 → 工具模式教材约束 → 历史轮次 → 本轮问题（含路由提示）。
+     * <p>顺序为：应用提示词 → 工具模式教材约束 → 本轮问题（含路由提示）。
      * 与固定流程的区别在于最后一条消息只带问题与建议，不带检索片段。</p>
+     *
+     * <p>历史轮次同样不回传：多轮记忆交给模型服务端维护（见 {@link #buildMessages}）。</p>
      *
      * @param intent   分类结果，类别作为路由提示；contextDependent 只传递，暂不使用，可为空
      * @param appPrompt 应用提示词，可为空
-     * @param history  历史消息，可为空
      */
     public static List<ChatMessage> buildToolMessages(String question, Map<String, Object> intent,
-                                                      String appPrompt,
-                                                      List<TextbookAskParams.HistoryMessage> history) {
+                                                      String appPrompt) {
         List<ChatMessage> messages = new ArrayList<>();
         if (isNotBlank(appPrompt)) {
             messages.add(SystemMessage.from(appPrompt));
         }
         messages.add(SystemMessage.from(TextbookPromptBuilder.TOOL_SYSTEM_PROMPT));
-        messages.addAll(buildHistoryMessages(history));
         messages.add(UserMessage.from(TextbookPromptBuilder.buildToolUserMessage(question, intent)));
         return messages;
     }

@@ -71,8 +71,24 @@ def main():
     else:
         args = command(args)
     java = shutil.which("java", path=env.get("PATH"))
-    return subprocess.run([java, "-Dorg.slf4j.simpleLogger.defaultLogLevel=warn", "-cp", classpath,
+    return subprocess.run([java, "-Dorg.slf4j.simpleLogger.defaultLogLevel=warn", *mockito_agent(testing, classpath),
+                           "-cp", classpath,
                            main_class, *args], env=env, check=False).returncode
+
+
+def mockito_agent(testing, classpath):
+    """把 byte-buddy agent 显式挂上，避免 JVM 自附加失败让测试整体红掉。
+
+    Mockito 的 inline mock maker 需要动态附加 agent；在受限环境里自附加会间歇失败
+    （Could not self-attach to current VM using external process）。依赖已在离线 classpath 里，
+    这里直接以 -javaagent 传入，不改动全局 Maven 配置。
+    """
+    if not testing:
+        return []
+    for entry in classpath.split(os.pathsep):
+        if Path(entry).name.startswith("byte-buddy-agent-") and entry.endswith(".jar"):
+            return [f"-javaagent:{entry}"]
+    return []
 
 
 if __name__ == "__main__":

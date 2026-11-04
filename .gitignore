@@ -20,3 +20,5 @@ derby.log
 .doc
 doc/
 ReadAny/
+textbook-llm-trace/
+.pnpm-store/

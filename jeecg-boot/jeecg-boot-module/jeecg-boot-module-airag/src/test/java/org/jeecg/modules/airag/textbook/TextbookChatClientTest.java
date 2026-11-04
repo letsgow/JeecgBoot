@@ -1,6 +1,5 @@
 package org.jeecg.modules.airag.textbook;
 
-import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.SystemMessage;
 import dev.langchain4j.data.message.UserMessage;
@@ -79,62 +78,13 @@ class TextbookChatClientTest {
     }
 
     @Test
-    void appendsHistoryBetweenGuardrailsAndCurrentQuestionForMultiTurn() {
-        List<TextbookAskParams.HistoryMessage> history = List.of(
-                new TextbookAskParams.HistoryMessage("user", "孤僻的定义是什么"),
-                new TextbookAskParams.HistoryMessage("assistant", "孤僻是指孤寡怪癖而不合群。"));
-
+    void neverReplaysEarlierTurnsBecauseRemoteMemoryOwnsTheConversation() {
         List<ChatMessage> messages = TextbookChatClient.buildMessages(
-                "那怎么矫正", retrievalWithOneHit(), "你是教材助手。", history);
+                "那怎么矫正", retrievalWithOneHit(), "你是教材助手。");
 
-        assertEquals(5, messages.size(), "应用提示词 + 教材约束 + 两条历史 + 本轮问题");
+        assertEquals(3, messages.size(), "应用提示词 + 教材约束 + 本轮问题，没有历史消息");
         assertEquals("你是教材助手。", ((SystemMessage) messages.get(0)).text());
-        assertEquals(TextbookPromptBuilder.SYSTEM_PROMPT, ((SystemMessage) messages.get(1)).text());
-        assertEquals("孤僻的定义是什么", ((UserMessage) messages.get(2)).singleText());
-        assertEquals("孤僻是指孤寡怪癖而不合群。", ((AiMessage) messages.get(3)).text());
-        assertTrue(messages.get(4) instanceof UserMessage, "最后一条应是本轮问题");
-        assertTrue(((UserMessage) messages.get(4)).singleText().contains("那怎么矫正"));
-    }
-
-    @Test
-    void keepsOnlyTheMostRecentHistorySoContextDoesNotGrowUnbounded() {
-        List<TextbookAskParams.HistoryMessage> history = new java.util.ArrayList<>();
-        for (int i = 0; i < TextbookChatClient.MAX_HISTORY_MESSAGES + 6; i++) {
-            history.add(new TextbookAskParams.HistoryMessage("user", "问题" + i));
-        }
-
-        List<ChatMessage> messages = TextbookChatClient.buildMessages(
-                "最新问题", retrievalWithOneHit(), null, history);
-
-        // 教材约束 1 条 + 最近 MAX_HISTORY_MESSAGES 条历史 + 本轮问题 1 条
-        assertEquals(1 + TextbookChatClient.MAX_HISTORY_MESSAGES + 1, messages.size());
-        assertEquals("问题" + (history.size() - TextbookChatClient.MAX_HISTORY_MESSAGES),
-                ((UserMessage) messages.get(1)).singleText(), "应保留最近的历史，丢弃最早的");
-    }
-
-    @Test
-    void skipsBlankHistoryEntriesSoEmptyMessagesAreNotSent() {
-        List<TextbookAskParams.HistoryMessage> history = List.of(
-                new TextbookAskParams.HistoryMessage("user", "有效问题"),
-                new TextbookAskParams.HistoryMessage("assistant", ""),
-                new TextbookAskParams.HistoryMessage("user", "   "));
-
-        List<ChatMessage> messages = TextbookChatClient.buildMessages(
-                "最新问题", retrievalWithOneHit(), null, history);
-
-        assertEquals(3, messages.size(), "教材约束 + 1 条有效历史 + 本轮问题");
-        assertEquals("有效问题", ((UserMessage) messages.get(1)).singleText());
-    }
-
-    @Test
-    void treatsUnknownRoleAsUserSoHistoryIsNeverSilentlyDropped() {
-        List<TextbookAskParams.HistoryMessage> history =
-                List.of(new TextbookAskParams.HistoryMessage("system", "冒充系统消息"));
-
-        List<ChatMessage> messages = TextbookChatClient.buildMessages(
-                "最新问题", retrievalWithOneHit(), null, history);
-
-        assertTrue(messages.get(1) instanceof UserMessage, "非 assistant 角色一律按用户消息处理");
+        assertTrue(((UserMessage) messages.get(2)).singleText().contains("那怎么矫正"));
     }
 
     @Test
@@ -143,7 +93,7 @@ class TextbookChatClientTest {
         intent.put("category", "LOCAL_FACT");
 
         List<ChatMessage> messages = TextbookChatClient.buildToolMessages(
-                "孤僻的定义是什么", intent, "你是教材助手。", null);
+                "孤僻的定义是什么", intent, "你是教材助手。");
 
         assertEquals(3, messages.size(), "应用提示词 + 工具模式约束 + 本轮问题");
         assertEquals("你是教材助手。", ((SystemMessage) messages.get(0)).text());
@@ -159,7 +109,7 @@ class TextbookChatClientTest {
         intent.put("category", "CHAPTER");
 
         List<ChatMessage> messages = TextbookChatClient.buildToolMessages(
-                "这一章讲了什么", intent, null, null);
+                "这一章讲了什么", intent, null);
 
         String userMessage = ((UserMessage) messages.get(1)).singleText();
         assertTrue(userMessage.contains("【路由提示】"));
@@ -169,40 +119,21 @@ class TextbookChatClientTest {
     }
 
     @Test
-    void toolModeStillKeepsHistoryForMultiTurnFollowUps() {
-        List<TextbookAskParams.HistoryMessage> history = List.of(
-                new TextbookAskParams.HistoryMessage("user", "孤僻的定义是什么"),
-                new TextbookAskParams.HistoryMessage("assistant", "孤僻是指孤寡怪癖而不合群。"));
-
-        List<ChatMessage> messages = TextbookChatClient.buildToolMessages(
-                "那怎么矫正", null, null, history);
-
-        assertEquals(4, messages.size(), "工具模式约束 + 两条历史 + 本轮问题");
-        assertEquals("孤僻的定义是什么", ((UserMessage) messages.get(1)).singleText());
-        assertEquals("孤僻是指孤寡怪癖而不合群。", ((AiMessage) messages.get(2)).text());
-    }
-
-    @Test
-    void contextDependencyIsMetadataOnlyAndDoesNotChangeHistoryOrPrompt() {
-        List<TextbookAskParams.HistoryMessage> history = List.of(
-                new TextbookAskParams.HistoryMessage("user", "孤僻是什么"),
-                new TextbookAskParams.HistoryMessage("assistant", "上一轮回答"));
+    void contextDependencyIsMetadataOnlyAndDoesNotChangeThePrompt() {
         Map<String, Object> intent = new LinkedHashMap<>();
         intent.put("category", "LOCAL_FACT");
         intent.put("status", "success");
         intent.put("contextDependent", true);
-        List<ChatMessage> dependent = TextbookChatClient.buildToolMessages("那怎么矫正", intent, null, history);
+        List<ChatMessage> dependent = TextbookChatClient.buildToolMessages("那怎么矫正", intent, null);
         intent.put("contextDependent", false);
-        List<ChatMessage> independent = TextbookChatClient.buildToolMessages("那怎么矫正", intent, null, history);
+        List<ChatMessage> independent = TextbookChatClient.buildToolMessages("那怎么矫正", intent, null);
         intent.put("contextDependent", null);
-        List<ChatMessage> unknown = TextbookChatClient.buildToolMessages("那怎么矫正", intent, null, history);
+        List<ChatMessage> unknown = TextbookChatClient.buildToolMessages("那怎么矫正", intent, null);
 
-        assertEquals(dependent, independent, "标记不得改变历史或回答提示词");
+        assertEquals(dependent, independent, "标记不得改变回答提示词");
         assertEquals(dependent, unknown);
-        assertEquals(4, dependent.size());
-        assertEquals("孤僻是什么", ((UserMessage) dependent.get(1)).singleText());
-        assertEquals("上一轮回答", ((AiMessage) dependent.get(2)).text());
-        assertFalse(((UserMessage) dependent.get(3)).singleText().contains("contextDependent"));
+        assertEquals(2, dependent.size(), "教材约束 + 本轮问题");
+        assertFalse(((UserMessage) dependent.get(1)).singleText().contains("contextDependent"));
     }
 
     @Test
@@ -211,14 +142,14 @@ class TextbookChatClientTest {
         intent.put("status", "failed");
         intent.put("category", null);
         intent.put("contextDependent", null);
-        List<ChatMessage> messages = TextbookChatClient.buildToolMessages("继续", intent, "教材助手", List.of(
-                new TextbookAskParams.HistoryMessage("user", "之前的问题")));
 
-        assertEquals(4, messages.size());
+        List<ChatMessage> messages = TextbookChatClient.buildToolMessages("继续", intent, "教材助手");
+
+        assertEquals(3, messages.size(), "应用提示词 + 教材约束 + 本轮问题");
         assertEquals("教材助手", ((SystemMessage) messages.get(0)).text());
         assertEquals(TextbookPromptBuilder.TOOL_SYSTEM_PROMPT, ((SystemMessage) messages.get(1)).text());
-        assertEquals("之前的问题", ((UserMessage) messages.get(2)).singleText());
-        assertEquals("【用户问题】\n继续\n", ((UserMessage) messages.get(3)).singleText());
+        assertEquals("【用户问题】\n继续\n", ((UserMessage) messages.get(2)).singleText(),
+                "分类失败时不追加路由提示");
     }
 
     private static Map<String, Object> retrievalWithOneHit() {

@@ -25,6 +25,12 @@ import static dev.langchain4j.store.embedding.filter.MetadataFilterBuilder.metad
 
 /** 新增教材快照和书籍索引。可供未来页面复用，不向普通文档表写入。 */
 public final class TextbookImportService implements AutoCloseable {
+    /** 召回相似度下限：低于这个值的分片基本是噪声，正常命中通常在 0.75 以上。 */
+    private static final double MIN_SEARCH_SCORE = 0.5;
+
+    /** 正文去空白后的最短长度：低于此值多半只有页码或标题，模型据此只能靠扩写凑答案。 */
+    private static final int MIN_CONTENT_CHARS = 20;
+
     /**
      * MySQL 连接。非 final：SSE 场景下工具执行发生在模型回调线程，
      * 可能晚于创建它的线程，连接被关闭后需要能重新打开。
@@ -526,6 +532,8 @@ public final class TextbookImportService implements AutoCloseable {
     public List<Map<String, Object>> search(String query, List<String> sectionIds, int topK) throws Exception {
         if (query.isBlank() || query.length() > 2000) throw new IllegalArgumentException("检索问题长度应为1至2000字符");
         int limit = topK <= 0 ? 5 : Math.min(topK, 50);
+        // 同一段正文可能在多个课时下各建一次索引，召回后要先去重，所以多取一些候选
+        int candidates = Math.min(limit * 3, 150);
         List<Map<String, Object>> results = new ArrayList<>();
         EmbeddingModel embeddingModel = null;
         Embedding queryVector = null;
@@ -551,8 +559,8 @@ public final class TextbookImportService implements AutoCloseable {
                         filter = filter.and(metadataKey("sectionId").isIn(sectionIds));
                     }
                     var matches = store(rows.getString("vector_table"), dimension, false).search(
-                            EmbeddingSearchRequest.builder().queryEmbedding(queryVector).maxResults(limit).minScore(0.0)
-                                    .filter(filter).build()).matches();
+                            EmbeddingSearchRequest.builder().queryEmbedding(queryVector).maxResults(candidates)
+                                    .minScore(MIN_SEARCH_SCORE).filter(filter).build()).matches();
                     for (var match : matches) {
                         String chunkId = match.embedded().metadata().getString("chunkId");
                         results.add(readHit(runId, chunkId, match.score()));
@@ -562,7 +570,37 @@ public final class TextbookImportService implements AutoCloseable {
         }
         if (embeddingModel == null) throw new IllegalStateException("目标知识库没有已发布的教材导入版本");
         results.sort(Comparator.comparingDouble(r -> -(Double) r.get("score")));
-        return results.stream().limit(limit).toList();
+        return distinctHits(results).stream().filter(TextbookImportService::usableHit).limit(limit).toList();
+    }
+
+    /**
+     * 分片是否值得交给模型。
+     *
+     * <p>教材里存在只有页码的"空心分片"（正文就是 {@code "\n1 \n"} 这种），它们的向量位置
+     * 常常离问题很近，会挤掉真正有内容的命中；模型拿到这种片段只能靠扩写凑答案，
+     * 是重复退化的温床。正文去掉空白后过短的一律不返回。</p>
+     */
+    static boolean usableHit(Map<String, Object> hit) {
+        Object content = hit.get("content");
+        String text = TextbookParser.stripDataHash(content == null ? "" : String.valueOf(content));
+        return text.replaceAll("\\s+", "").length() >= MIN_CONTENT_CHARS;
+    }
+
+    /**
+     * 按「标题路径 + 正文」折叠重复命中，保留相似度最高的那条。
+     *
+     * <p>教材里同一段正文若在多个课时中重复出现，会各自建成分片，全库召回时就会连着
+     * 返回好几条同文结果：既挤占 topK 额度，又让模型看到多个只差 ID 的相似条目
+     * （实测出现过同一标题三条、各自带不同 sectionId，模型据此串号引用）。
+     * 入参已按分数降序排列，因此保留先出现的一条即可。</p>
+     */
+    private static List<Map<String, Object>> distinctHits(List<Map<String, Object>> hits) {
+        Map<String, Map<String, Object>> distinct = new LinkedHashMap<>();
+        for (Map<String, Object> hit : hits) {
+            String key = hit.get("titlePath") + "\u0000" + String.valueOf(hit.get("content")).strip();
+            distinct.putIfAbsent(key, hit);
+        }
+        return new ArrayList<>(distinct.values());
     }
 
     /**
@@ -606,16 +644,20 @@ public final class TextbookImportService implements AutoCloseable {
 
         String sectionId;
         if (reference.type() == TextbookIntentClassifier.ChapterReferenceType.EXPLICIT) {
-            List<Map<String, Object>> candidates = query.findSectionsByTitle(reference.text(), 5);
-            result.put("chapterCandidates", candidates);
-            if (candidates.isEmpty()) {
+            // 编号与标点归一化后匹配；重名或低置信时要求澄清，不盲选第一条 LIKE 结果。
+            Map<String, Object> resolved = query.resolveSections(reference.text(), 5);
+            result.put("chapterCandidates", resolved.get("candidates"));
+            result.put("chapterMatched", resolved.get("matched"));
+            result.put("chapterAmbiguous", resolved.get("ambiguous"));
+            if (!Boolean.TRUE.equals(resolved.get("matched"))) {
                 // 明确引用却匹配不到：要求澄清，不静默回退到向量检索。
                 result.put("status", "needClarification");
-                result.put("message", "未找到与「" + reference.text() + "」匹配的章节，请确认章节名或编号");
+                result.put("message", "未能唯一确定「" + reference.text() + "」对应的章节，请用完整标题路径确认");
                 result.put("suggestions", query.listOutline(null, null, 20));
                 return;
             }
-            sectionId = (String) candidates.get(0).get("sectionId");
+            List<?> candidates = (List<?>) resolved.get("candidates");
+            sectionId = (String) ((Map<?, ?>) candidates.get(0)).get("sectionId");
         } else if (reference.type() == TextbookIntentClassifier.ChapterReferenceType.DEICTIC) {
             if (currentSectionId == null || currentSectionId.isBlank()) {
                 // 指示代词没有实际章节名，必须结合阅读位置，不能拿代词去匹配标题。
@@ -655,8 +697,10 @@ public final class TextbookImportService implements AutoCloseable {
     }
 
     private void askGlobal(TextbookQueryService query, Map<String, Object> result) throws SQLException {
-        result.put("outline", query.listOutline(null, null, 60));
-        result.put("note", "全局问题返回目录概览；如需具体内容请指定章节或知识点");
+        String outline = query.getBookOutline();
+        result.put("outline", outline);
+        result.put("outlineLines", outline.lines().count());
+        result.put("note", "全局问题返回完整目录；正文总结需要读取相关章节，不能只依据目录或少量片段");
     }
 
     private void askLocal(String question, TextbookQueryService query, Map<String, Object> result) throws Exception {
@@ -671,15 +715,20 @@ public final class TextbookImportService implements AutoCloseable {
 
     // ==================== 供模型工具调用的薄封装 ====================
 
-    /** 目录查询，供 listOutline 工具使用。 */
-    public List<Map<String, Object>> listOutlineForTool(String lessonId, String parentId, int limit)
-            throws SQLException {
-        return query().listOutline(lessonId, parentId, limit);
+    /** 新目录工具只返回完整 Markdown 标题树，既有 listOutline 保持不变。 */
+    public String bookOutlineForTool() throws SQLException {
+        return query().getBookOutline();
     }
 
-    /** 按标题查章节，供 findSectionByTitle 工具使用。 */
-    public List<Map<String, Object>> findSectionsForTool(String keyword, int limit) throws SQLException {
-        return query().findSectionsByTitle(keyword, limit);
+    /** 返回匹配候选及歧义标记，不把第一个 LIKE 结果默认为用户指定章节。 */
+    public Map<String, Object> resolveSectionsForTool(String keyword, int limit) throws SQLException {
+        return query().resolveSections(keyword, limit);
+    }
+
+    /** 目录查询，供 listOutline 工具使用：两层有界返回，并带上截断标记。 */
+    public Map<String, Object> outlineNodesForTool(String lessonId, String parentId, int limit)
+            throws SQLException {
+        return query().outlineNodesForTool(lessonId, parentId, limit);
     }
 
     /** 章节关联实体，供 getChapterEntities 工具使用。 */
@@ -690,8 +739,7 @@ public final class TextbookImportService implements AutoCloseable {
     /**
      * 读取章节内容，供 getChapterContent 工具使用。
      *
-     * <p>章级标题节点自身正文往往很短，因此按整棵子树过滤召回；
-     * 传入 query 时在子树内做语义检索，不传时返回章节开头若干片段。</p>
+     * <p>不传 query 时按子树顺序读取正文；传入 query 时才做子树内语义检索。</p>
      *
      * @param sectionId 章节 ID
      * @param query     可选的检索关键词
@@ -699,18 +747,28 @@ public final class TextbookImportService implements AutoCloseable {
      */
     public Map<String, Object> getChapterContentForTool(String sectionId, String query, int topK)
             throws Exception {
+        return getChapterContentForTool(sectionId, query, topK, 0);
+    }
+
+    /** offset 是顺序正文的字符位置；检索模式不接受续读位置。 */
+    public Map<String, Object> getChapterContentForTool(String sectionId, String query, int topK, int offset)
+            throws Exception {
         TextbookQueryService queryService = query();
+        if (query == null || query.isBlank()) {
+            return queryService.readSectionTree(sectionId, offset, TextbookQueryService.READ_BUDGET_CHARS);
+        }
+        if (offset != 0) throw new IllegalArgumentException("带 query 的检索不支持 offset；续读请不传 query");
         Map<String, Object> result = new LinkedHashMap<>();
         Map<String, Object> meta = queryService.getSection(sectionId, 4000);
         result.put("sectionId", meta.get("sectionId"));
         result.put("titlePath", meta.get("titlePath"));
         List<String> sectionIds = queryService.collectSectionIds(sectionId);
         result.put("sectionCount", sectionIds.size());
-        // 有 query 时按子树过滤做语义召回，没有则用章节标题当检索词取开头内容
-        String searchText = (query == null || query.isBlank())
-                ? String.valueOf(meta.get("titlePath")) : query;
-        List<Map<String, Object>> hits = search(searchText, sectionIds, topK);
+        List<Map<String, Object>> hits = search(query, sectionIds, topK);
+        result.put("mode", "search");
+        result.put("coverage", "partial");
         result.put("hits", hits.stream().map(TextbookToolBuilder::compactHitForTool).toList());
+        result.put("note", "仅返回章节子树内相关片段，不代表已经读取完整章节；需要通读时不要传 query");
         if (hits.isEmpty()) {
             result.put("note", "该章节未召回到正文片段，可能尚未向量化");
         }
@@ -719,7 +777,7 @@ public final class TextbookImportService implements AutoCloseable {
 
     /** 复用与 ask 相同的查询入口，保证工具与固定流程看到一致的数据。 */
     private TextbookQueryService query() throws SQLException {
-        return new TextbookQueryService(mysql, knowledgeId, activeRunId());
+        return new TextbookQueryService(connection(), knowledgeId, activeRunId());
     }
 
     /**

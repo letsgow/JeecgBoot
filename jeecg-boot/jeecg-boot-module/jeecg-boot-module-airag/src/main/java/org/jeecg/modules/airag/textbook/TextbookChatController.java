@@ -18,7 +18,7 @@ import java.util.Map;
 /**
  * 教材问答调试接口。
  *
- * <p>独立于现有 AI 应用对话接口，不读写会话表，供直接调试整条链路。
+ * <p>独立于现有 AI 应用对话接口，读写教材专用会话表，供直接调试整条链路。
  * 当前为开发调试用途，使用 {@code @IgnoreAuth} 免登录；上线前必须补鉴权。</p>
  */
 @Slf4j
@@ -35,7 +35,7 @@ public class TextbookChatController {
     /**
      * 教材问答，SSE 流式返回。
      *
-     * <p>事件类型：intent（路由提示）、tool（工具调用与分片标识）、
+     * <p>事件类型：session（会话与轮次标识）、intent（路由提示）、tool（工具调用与分片标识）、
      * message（回答片段）、done（完成）、error（错误）。</p>
      *
      * <p>注意：这里不能声明 produces=text/event-stream。一旦预置该 Content-Type，

@@ -1,10 +1,13 @@
 package org.jeecg.modules.airag.textbook;
 
 import dev.langchain4j.agent.tool.ToolSpecification;
+import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.service.tool.ToolExecutor;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -12,6 +15,11 @@ import java.util.stream.Collectors;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.mock;
 
 class TextbookToolBuilderTest {
 
@@ -20,7 +28,7 @@ class TextbookToolBuilderTest {
         Map<ToolSpecification, ToolExecutor> tools = TextbookToolBuilder.buildTools(null);
 
         Set<String> names = tools.keySet().stream().map(ToolSpecification::name).collect(Collectors.toSet());
-        assertEquals(Set.of("searchContent", "listOutline", "getChapterContent",
+        assertEquals(Set.of("searchContent", "getBookOutline", "getChapterContent",
                 "getChapterEntities", "findSectionByTitle"), names);
     }
 
@@ -58,18 +66,36 @@ class TextbookToolBuilderTest {
     }
 
     @Test
-    void listOutlineTakesNoRequiredParameterSoTheModelCanAskForTheWholeBook() {
+    void getBookOutlineTakesNoRequiredParameterSoTheModelCanAskForTheWholeBook() {
         Map<ToolSpecification, ToolExecutor> tools = TextbookToolBuilder.buildTools(null);
 
         ToolSpecification outline = tools.keySet().stream()
-                .filter(spec -> "listOutline".equals(spec.name()))
+                .filter(spec -> "getBookOutline".equals(spec.name()))
                 .findFirst().orElseThrow();
         assertTrue(outline.parameters().required() == null || outline.parameters().required().isEmpty(),
                 "查看整本书目录时不应强制传参");
+        assertTrue(outline.description().contains("Markdown"));
+        assertTrue(outline.description().contains("不带 ID"));
+        assertTrue(outline.description().contains("无条数/深度截断"));
+        assertFalse(tools.keySet().stream().anyMatch(spec -> "listOutline".equals(spec.name())),
+                "旧 listOutline 保留实现，但不再与新目录工具同时暴露");
     }
 
     @Test
-    void compactsHitByDroppingInternalIdsAndTruncatingOverlongContent() {
+    void chapterReadingExplainsBothModesAndExposesContinuation() {
+        ToolSpecification spec = TextbookToolBuilder.buildTools(null).keySet().stream()
+                .filter(tool -> "getChapterContent".equals(tool.name())).findFirst().orElseThrow();
+        assertTrue(spec.parameters().properties().containsKey("offset"));
+        assertFalse(spec.parameters().required().contains("query"));
+        assertFalse(spec.parameters().required().contains("offset"));
+        assertTrue(spec.description().contains("不传 query"));
+        assertTrue(spec.description().contains("nextOffset"));
+        assertTrue(spec.description().contains("不依赖向量化"));
+        assertTrue(spec.description().contains("coverage 恒为 partial"));
+    }
+
+    @Test
+    void compactsHitByDroppingEveryIdTheModelDoesNotNeedAndTruncatingOverlongContent() {
         Map<String, Object> hit = new LinkedHashMap<>();
         hit.put("titlePath", "认识心理健康 / （1）定义");
         hit.put("sectionId", "sec-1");
@@ -86,10 +112,14 @@ class TextbookToolBuilderTest {
 
         assertEquals("认识心理健康 / （1）定义", compact.get("titlePath"));
         assertEquals("sec-1", compact.get("sectionId"));
+        assertEquals(Set.of("titlePath", "sectionId", "content"), compact.keySet(),
+                "模型只看这三个字段，多一个标识就多一次串号机会");
+        assertFalse(compact.containsKey("chunkId"), "分片 ID 模型用不到，却会和标题错配");
+        assertFalse(compact.containsKey("lessonId"), "课时 ID 会诱使模型把它写进引用");
+        assertFalse(compact.containsKey("dataHash"), "锚点标识与正文无关，不应进入模型上下文");
+        assertFalse(compact.containsKey("score"), "相似度是内部排序依据，模型不需要");
         assertFalse(compact.containsKey("importId"), "内部字段不应暴露给模型");
         assertFalse(compact.containsKey("textbookId"), "内部字段不应暴露给模型");
-        // chunkId 必须保留：SSE 的 tool 事件靠它认出分片，调试面板靠它查详情
-        assertEquals("chunk-1", compact.get("chunkId"));
         assertTrue(String.valueOf(compact.get("content")).contains("（已截断）"));
         assertTrue(String.valueOf(compact.get("content")).length() < 1300);
     }
@@ -148,10 +178,9 @@ class TextbookToolBuilderTest {
     }
 
     @Test
-    void compactedHitsCanBeRecognisedAsHitsByTheSseReporter() {
-        // 回归：SSE 上报靠 chunkId 判断「这是分片」。
-        // 若 compactHitForTool 把 chunkId 去掉，上报会静默回退成文本预览，
-        // 调试面板就看不到分片列表了。
+    void sseReporterStillGetsTheChunkIdAlthoughTheModelNoLongerSeesIt() throws Exception {
+        // 回归：调试面板要靠 chunkId 查详情，模型侧不能再带 ID。
+        // 两者由上报通道解耦，不能为了面板把 ID 塞回模型上下文。
         Map<String, Object> hit = new LinkedHashMap<>();
         hit.put("chunkId", "chunk-1");
         hit.put("titlePath", "大学生心理健康");
@@ -161,11 +190,81 @@ class TextbookToolBuilderTest {
         hit.put("score", 0.9);
         hit.put("content", "正文");
 
-        String toolResult = com.alibaba.fastjson.JSON.toJSONString(
-                java.util.List.of(TextbookToolBuilder.compactHitForTool(hit)));
+        TextbookImportService service = mock(TextbookImportService.class);
+        doReturn(List.of(hit)).when(service).search(anyString(), isNull(), anyInt());
+        List<Map<String, Object>> reported = new ArrayList<>();
 
-        assertTrue(toolResult.startsWith("["), "分片列表应是 JSON 数组");
-        assertTrue(toolResult.contains("\"chunkId\""),
-                "工具返回里必须带 chunkId，否则 SSE 上报认不出分片：" + toolResult);
+        String modelResult = TextbookToolBuilder.buildTools(service, (toolName, hits) -> reported.addAll(hits))
+                .entrySet().stream()
+                .filter(entry -> "searchContent".equals(entry.getKey().name())).findFirst().orElseThrow()
+                .getValue().execute(ToolExecutionRequest.builder()
+                        .name("searchContent").arguments("{\"query\":\"心理\"}").build(), null);
+
+        assertEquals(1, reported.size(), "原始命中必须走上报通道，否则调试面板看不到分片");
+        assertEquals("chunk-1", reported.get(0).get("chunkId"));
+        assertEquals("chunk-1", TextbookToolBuilder.identifyHit(reported.get(0)).get("chunkId"));
+        assertFalse(modelResult.contains("chunkId"), "模型返回里不能再出现分片 ID：" + modelResult);
+        assertFalse(modelResult.contains("lessonId"), "模型返回里不能再出现课时 ID：" + modelResult);
+    }
+
+    @Test
+    void sectionCandidatesDropTheLessonIdTheModelHasNoWayToUse() {
+        Map<String, Object> candidate = new LinkedHashMap<>();
+        candidate.put("sectionId", "sec-1");
+        candidate.put("title", "（一）定义");
+        candidate.put("titlePath", "个性 / （一）定义");
+        candidate.put("lessonId", "7989338958046233671");
+        candidate.put("confidence", 0.96);
+        candidate.put("resolvedBy", "exact");
+        Map<String, Object> resolved = new LinkedHashMap<>();
+        resolved.put("candidates", List.of(candidate));
+        resolved.put("matched", true);
+        resolved.put("ambiguous", false);
+
+        Map<String, Object> compact = TextbookToolBuilder.compactCandidatesForTool(resolved);
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> compactCandidate = ((List<Map<String, Object>>) compact.get("candidates")).get(0);
+        assertEquals(Set.of("sectionId", "title", "titlePath", "confidence", "resolvedBy"),
+                compactCandidate.keySet(), "候选只需要下钻凭据与匹配信息");
+        assertEquals(true, compact.get("matched"), "歧义标记必须原样保留，模型要靠它决定是否澄清");
+        assertFalse(String.valueOf(compact).contains("7989338958046233671"), "课时 ID 不应出现在候选里");
+    }
+
+    @Test
+    void sequentialReadSourcesKeepOnlyTheSectionIdNeededForDrillDown() {
+        Map<String, Object> first = new LinkedHashMap<>();
+        first.put("sectionId", "sec-1");
+        first.put("titlePath", "个性");
+        first.put("lessonId", "7989338958046233671");
+        Map<String, Object> content = new LinkedHashMap<>();
+        content.put("mode", "sequential");
+        content.put("content", "正文");
+        content.put("sources", List.of(first));
+        content.put("truncated", false);
+
+        Map<String, Object> compact = TextbookToolBuilder.compactChapterContentForTool(content);
+
+        assertEquals(List.of(Map.of("sectionId", "sec-1", "titlePath", "个性")), compact.get("sources"));
+        assertEquals("正文", compact.get("content"), "正文不能被压缩改动");
+        assertEquals("sequential", compact.get("mode"));
+    }
+
+    @Test
+    void graphEntitiesDropTheIdStatusCodeTrioThatCarriesNoMeaning() {
+        Map<String, Object> entity = new LinkedHashMap<>();
+        entity.put("entityId", "29aa071c873048f18097cd804b665034");
+        entity.put("text", "认识心理健康");
+        entity.put("label", "心理概念");
+        entity.put("description", "指个体能够正确认识自我");
+        entity.put("code", null);
+        entity.put("status", "matched");
+
+        List<Map<String, Object>> compact = TextbookToolBuilder.compactEntitiesForTool(List.of(entity));
+
+        assertEquals(Set.of("text", "label", "description"), compact.get(0).keySet());
+        assertEquals("认识心理健康", compact.get(0).get("text"));
+        assertFalse(String.valueOf(compact).contains("29aa071c873048f18097cd804b665034"), "实体 ID 不该给模型");
+        assertFalse(String.valueOf(compact).contains("matched"), "status 是查询条件常量，不是信息");
     }
 }

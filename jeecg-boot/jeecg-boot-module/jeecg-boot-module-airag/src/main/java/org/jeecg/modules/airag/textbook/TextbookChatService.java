@@ -2,25 +2,34 @@ package org.jeecg.modules.airag.textbook;
 
 import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONObject;
-import com.alibaba.fastjson.TypeReference;
 import com.alibaba.fastjson.serializer.SerializerFeature;
 import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.data.message.ChatMessage;
+import dev.langchain4j.model.output.FinishReason;
 import dev.langchain4j.service.tool.ToolExecution;
 import dev.langchain4j.service.tool.ToolExecutor;
 import lombok.extern.slf4j.Slf4j;
 import org.jeecg.common.exception.JeecgBootException;
 import org.jeecg.modules.airag.common.handler.AIChatParams;
 import org.jeecg.modules.airag.common.handler.IAIChatHandler;
+import org.jeecg.modules.airag.textbook.session.TextbookSessionException;
+import org.jeecg.modules.airag.textbook.session.TextbookSessionService;
+import org.jeecg.modules.airag.textbook.session.TextbookSessionService.StartedTurn;
+import org.springframework.dao.TransientDataAccessException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Service;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * 教材问答编排：大模型语义分类作为提示 → 模型自主调用检索工具 → 流式返回回答。
@@ -29,15 +38,26 @@ import java.util.concurrent.Executors;
  * 而是把检索能力包装成工具交给模型，由模型决定检索什么、检索几次。
  * 分类结果只作为提示写进消息里，模型可以忽略它。</p>
  *
- * <p>独立于现有 AI 应用对话流程，不读写会话表，不复用 AiragChatService。</p>
+ * <p>独立于现有 AI 应用对话流程，使用教材专用会话存储，不复用 AiragChatService。</p>
  */
 @Slf4j
 @Service
 public class TextbookChatService {
     /** SSE 超时：与现有对话接口保持同一量级。 */
-    private static final long SSE_TIMEOUT_MS = 5 * 30 * 1000L;
+    private static final long SSE_TIMEOUT_MS = TextbookSessionService.TURN_TIMEOUT_MS;
     /** 工具结果下发给调试面板时的截断长度，够看清失败原因即可。 */
     private static final int TOOL_PREVIEW_CHARS = 500;
+
+    /** 回答进入重复退化时给用户的提示：内容已截断，重问一次通常就能拿到正常结果。 */
+    static final String DEGENERATED_MESSAGE = "模型回答出现重复，已自动截断，请重新提问";
+
+    /**
+     * 应用未配置 maxTokens 时的默认上限。
+     *
+     * <p>教材回答几百字就够用；不设上限时，一旦模型掉进词链循环会一直吐到连接断开，
+     * 这里给一个足够宽松但有限的止损线。</p>
+     */
+    static final int DEFAULT_MAX_TOKENS = 1200;
 
     /**
      * 检索与模型调用都是阻塞操作，放到独立线程池执行，避免占用请求线程。
@@ -46,6 +66,7 @@ public class TextbookChatService {
      * 导致 SseEmitter 异步派发时 Shiro SecurityManager 已清理而报错。</p>
      */
     private static final ExecutorService SSE_THREAD_POOL = Executors.newFixedThreadPool(10);
+    private Executor executor = SSE_THREAD_POOL;
 
     @Autowired
     private IAIChatHandler aiChatHandler;
@@ -59,6 +80,9 @@ public class TextbookChatService {
     @Autowired
     private Environment environment;
 
+    @Autowired
+    private TextbookSessionService sessionService;
+
     /**
      * 执行教材问答并以 SSE 流式返回。
      *
@@ -66,76 +90,245 @@ public class TextbookChatService {
      */
     public SseEmitter ask(TextbookAskParams params) {
         // 参数或应用配置有误时直接返回错误流，不抛异常触发全局异常处理器二次序列化失败。
+        StartedTurn turn;
         try {
             validateParams(params);
+            turn = sessionService.begin(params.getSessionId(), params.getUserId(), params.getAppId(),
+                    params.getKnowledgeId(), params.getRequestId(), params.getQuestion());
+        } catch (TextbookSessionException e) {
+            return buildErrorEmitter(Map.of("code", e.getCode(), "message", e.getMessage()));
         } catch (JeecgBootException e) {
-            return buildErrorEmitter(e.getMessage());
+            return buildErrorEmitter(Map.of("code", 40001, "message", e.getMessage()));
+        } catch (Exception e) {
+            log.error("开启教材问答失败", e);
+            return buildErrorEmitter("无法保存本轮问题，请稍后重试");
         }
         SseEmitter emitter = new SseEmitter(SSE_TIMEOUT_MS);
-        SSE_THREAD_POOL.execute(() -> runAsk(params, emitter));
+        TurnStream stream = new TurnStream(turn, emitter);
+        if (turn.replay() != null) {
+            stream.replay();
+            return emitter;
+        }
+        emitter.onTimeout(() -> stream.finish(null, "本轮回答超时，请重新提问"));
+        emitter.onError(error -> stream.finish(null, "连接已中断，本轮回答未完成"));
+        emitter.onCompletion(() -> stream.finish(null, "连接已关闭，本轮回答未完成"));
+        stream.emitSession();
+        try {
+            executor.execute(() -> runAsk(params, stream));
+        } catch (RuntimeException e) {
+            stream.finish(null, "服务繁忙，本轮未能开始生成");
+        }
         return emitter;
     }
 
-    private void runAsk(TextbookAskParams params, SseEmitter emitter) {
-        TextbookAgentResolver.ResolvedAgent agent;
+    private void runAsk(TextbookAskParams params, TurnStream stream) {
         try {
+            if (!stream.active()) return;
             // 远端模型与提示词全部来自应用配置，与 AI 应用模块取用方式一致。
-            agent = agentResolver.resolve(params.getAppId());
-        } catch (Exception e) {
-            log.error("教材应用配置解析失败", e);
-            send(emitter, "error", e.getMessage() == null ? "教材应用配置有误" : e.getMessage());
-            emitter.complete();
-            return;
-        }
-        // 不能用 try-with-resources：start() 是异步的，方法返回时工具还没执行，
-        // 提前关闭连接会让模型回调线程里的工具全部失败。改由流结束回调负责关闭。
-        TextbookImportService service;
-        try {
-            service = new TextbookImportService(
-                    TextbookConfigLoader.fromEnvironment(environment), params.getKnowledgeId());
-        } catch (Exception e) {
-            log.error("教材服务初始化失败", e);
-            send(emitter, "error", e.getMessage() == null ? "教材服务初始化失败" : e.getMessage());
-            emitter.complete();
-            return;
-        }
-        try {
+            TextbookAgentResolver.ResolvedAgent agent = agentResolver.resolve(params.getAppId());
+            if (!stream.active()) return;
+            // 回调是异步的，连接由终态统一关闭，不能在 start() 返回时关闭。
+            TextbookImportService service = openImportService(params.getKnowledgeId());
+            if (!stream.attach(service)) return;
             // 1. 仅以本轮问题做语义分类；上下文依赖标记随 intent 传递，暂不用于控制任何行为。
+            // 多轮记忆交给模型服务端的会话记忆，这里不再回传历史消息，避免同一段对话被注入两次。
             Map<String, Object> intent = intentClassifier.classify(agent.modelId(), params.getQuestion());
-            // 失败时显式返回 null，区分未知与“不依赖上下文”。
-            send(emitter, "intent", JSON.toJSONString(intent, SerializerFeature.WriteMapNullValue));
+            if (!stream.active()) return;
+            stream.intent(intent);
 
             // 2. 把检索能力作为工具交给模型，由模型自行决定检索什么、检索几次。
-            Map<ToolSpecification, ToolExecutor> tools = TextbookToolBuilder.buildTools(service);
+            TextbookLlmTrace trace = TextbookLlmTrace.create(environment);
+            // 原始命中通过上报通道交给调试面板：模型侧返回已精简，不能再靠反解文本拿 ID。
+            AtomicReference<List<Map<String, Object>>> reportedHits = new AtomicReference<>();
+            Map<ToolSpecification, ToolExecutor> tools = new LinkedHashMap<>();
+            TextbookToolBuilder.buildTools(service, (toolName, hits) -> reportedHits.set(hits))
+                    .forEach((spec, tool) -> tools.put(spec, (request, memoryId) -> {
+                        if (!stream.active()) throw new IllegalStateException("本轮会话已结束");
+                        String result = tool.execute(request, memoryId);
+                        if (trace != null) trace.toolCall(request.name(), request.arguments(), result);
+                        return result;
+                    }));
             List<ChatMessage> messages = TextbookChatClient.buildToolMessages(
-                    params.getQuestion(), intent, agent.prompt(), params.getHistory());
+                    params.getQuestion(), intent, agent.prompt());
+            if (trace != null) {
+                trace.begin(stream.turn.session().sessionId(), stream.turn.turnId(), stream.turn.turnIndex(),
+                        agent.modelId(), params.getQuestion(), JSON.toJSONString(intent));
+                trace.request(messages, tools);
+            }
+            stream.attachTrace(trace);
             AIChatParams chatParams = new AIChatParams();
-            chatParams.setTimeout(5 * 30 * 1000);
+            chatParams.setTimeout((int) Math.max(1, stream.turn.deadlineMillis() - System.currentTimeMillis()));
             chatParams.setTools(tools);
             applySamplingParams(chatParams, agent);
 
             // 传 modelId 才会用数据库里的真实模型名与凭证，避免回退到 yml 的默认模型。
+            if (!stream.active()) return;
             aiChatHandler.chat(agent.modelId(), messages, chatParams)
-                    .onPartialResponse(token -> send(emitter, "message", token))
-                    .onToolExecuted(execution -> reportToolExecution(emitter, execution))
+                    .onPartialResponse(stream::partial)
+                    .onToolExecuted(execution -> stream.tool(toolEvent(execution, reportedHits.getAndSet(null))))
                     .onCompleteResponse(response -> {
-                        send(emitter, "done", Map.of("status", "ok"));
-                        emitter.complete();
-                        // 工具已全部执行完，此时才安全释放连接
-                        closeQuietly(service);
+                        String answer = response.aiMessage() == null ? null : response.aiMessage().text();
+                        FinishReason reason = response.finishReason();
+                        String error = reason == null || reason == FinishReason.STOP ? null
+                                : reason == FinishReason.LENGTH ? "回答达到模型长度上限，未完整生成" : "模型未正常完成回答";
+                        if (error == null && (answer == null || answer.isBlank())) error = "模型未返回有效回答";
+                        stream.finish(answer, error);
                     })
                     .onError(error -> {
                         log.error("教材问答模型调用失败", error);
-                        send(emitter, "error", "模型调用失败，请查看后台日志");
-                        emitter.complete();
-                        closeQuietly(service);
+                        stream.finish(null, "模型调用失败，请查看后台日志");
                     })
                     .start();
         } catch (Exception e) {
             log.error("教材问答失败", e);
-            send(emitter, "error", e.getMessage() == null ? "教材问答失败" : e.getMessage());
+            stream.finish(null, "教材问答失败，请查看后台日志");
+        }
+    }
+
+    TextbookImportService openImportService(String knowledgeId) throws Exception {
+        return new TextbookImportService(TextbookConfigLoader.fromEnvironment(environment), knowledgeId);
+    }
+
+    /** 一个流只有一个终态；断线、超时和模型回调竞争时不能重复保存或关闭资源。 */
+    final class TurnStream {
+        private final StartedTurn turn;
+        private final SseEmitter emitter;
+        private final StringBuilder partial = new StringBuilder();
+        private final Map<String, Object> metadata = new LinkedHashMap<>();
+        private final List<Map<String, Object>> tools = new ArrayList<>();
+        private boolean ended;
+        private TextbookImportService resource;
+        /** 模型输入追踪；为 null 表示本次关闭了追踪。 */
+        private TextbookLlmTrace trace;
+
+        TurnStream(StartedTurn turn, SseEmitter emitter) {
+            this.turn = turn;
+            this.emitter = emitter;
+            metadata.put("tools", tools);
+        }
+
+        synchronized boolean active() {
+            if (!ended && System.currentTimeMillis() >= turn.deadlineMillis()) {
+                finish(null, "本轮回答超时，请重新提问");
+            }
+            return !ended;
+        }
+
+        synchronized boolean attach(TextbookImportService service) {
+            if (!active()) {
+                closeQuietly(service);
+                return false;
+            }
+            resource = service;
+            return true;
+        }
+
+        /** 挂上模型输入追踪，由终态统一落盘。 */
+        synchronized void attachTrace(TextbookLlmTrace value) {
+            trace = value;
+        }
+
+        void emitSession() {
+            send(emitter, "session", ids());
+        }
+
+        private Map<String, Object> ids() {
+            Map<String, Object> result = new LinkedHashMap<>();
+            result.put("sessionId", turn.session().sessionId());
+            result.put("turnId", turn.turnId());
+            result.put("turnIndex", turn.turnIndex());
+            return result;
+        }
+
+        synchronized void intent(Map<String, Object> intent) {
+            if (!active()) return;
+            metadata.put("intent", intent);
+            send(emitter, "intent", JSON.toJSONString(intent, SerializerFeature.WriteMapNullValue));
+        }
+
+        synchronized void partial(String token) {
+            if (!active() || token == null) return;
+            partial.append(token);
+            int degenerateOffset = TextbookRepetitionGuard.degenerateOffset(partial);
+            if (degenerateOffset >= 0) {
+                // 模型已经进入词链循环，再往下只会继续堆废话：截到最后一句并结束本轮
+                String kept = partial.substring(0, degenerateOffset).stripTrailing();
+                metadata.put("degenerated", "重复退化，已在 " + degenerateOffset + " 字符处截断");
+                log.warn("教材回答出现重复退化，已截断：sessionId={}, turnId={}, 截断位置={}",
+                        turn.session().sessionId(), turn.turnId(), degenerateOffset);
+                finish(kept, DEGENERATED_MESSAGE);
+                return;
+            }
+            send(emitter, "message", token);
+        }
+
+        synchronized void tool(Map<String, Object> event) {
+            if (!active() || event == null) return;
+            tools.add(event);
+            send(emitter, "tool", event);
+        }
+
+        synchronized void finish(String answer, String error) {
+            if (ended) return;
+            ended = true;
+            String body = answer == null ? partial.toString() : answer;
+            if (error == null && System.currentTimeMillis() >= turn.deadlineMillis()) error = "本轮回答超时，请重新提问";
+            Path traceFile = null;
+            if (trace != null) {
+                trace.response(body);
+                traceFile = trace.persist(error == null ? "ok" : error);
+            }
+            boolean saved = false;
+            try {
+                try {
+                    saved = sessionService.finish(turn, body, metadata, error);
+                } catch (TransientDataAccessException e) {
+                    // 只重试可恢复的数据库异常；固定 turnId 使提交结果未知时也不会重复插入。
+                    saved = sessionService.finish(turn, body, metadata, error);
+                }
+            } catch (Exception e) {
+                log.error("保存教材回答失败，sessionId={}, turnId={}", turn.session().sessionId(), turn.turnId(), e);
+            } finally {
+                Map<String, Object> event = ids();
+                event.put("persist", saved ? "saved" : "failed");
+                event.put("answer", body);
+                if (traceFile != null) event.put("traceFile", String.valueOf(traceFile));
+                if (error == null) {
+                    event.put("status", "ok");
+                    send(emitter, "done", event);
+                } else {
+                    event.put("code", 50001);
+                    event.put("message", error);
+                    send(emitter, "error", event);
+                }
+                try {
+                    emitter.complete();
+                } finally {
+                    if (resource != null) closeQuietly(resource);
+                }
+            }
+        }
+
+        synchronized void replay() {
+            ended = true;
+            var replay = turn.replay();
+            emitSession();
+            if (replay.intent() != null) send(emitter, "intent", replay.intent());
+            if (replay.tools() != null) replay.tools().forEach(event -> send(emitter, "tool", event));
+            if (replay.answer() != null) send(emitter, "message", replay.answer());
+            Map<String, Object> event = ids();
+            event.put("persist", "saved");
+            event.put("replayed", true);
+            event.put("answer", replay.answer() == null ? "" : replay.answer());
+            if ("completed".equals(replay.status())) {
+                event.put("status", "ok");
+                send(emitter, "done", event);
+            } else {
+                event.put("code", 50001);
+                event.put("message", replay.error() == null ? "本轮未完成，请重新提问" : replay.error());
+                send(emitter, "error", event);
+            }
             emitter.complete();
-            closeQuietly(service);
         }
     }
 
@@ -151,49 +344,32 @@ public class TextbookChatService {
     /**
      * 把每次工具调用作为 SSE 事件下发，供调试面板观察模型的检索过程。
      *
-     * <p>检索类工具成功时只回传分片标识（chunkId/titlePath/score 等），
-     * 正文由按 id 查询详情的接口按需拉取，避免 SSE 事件过大；
-     * 失败或空结果时回传提示文本，便于直接看到原因。</p>
+     * <p>检索类工具成功时只回传分片标识（chunkId/titlePath/score 等），正文由按 id 查询详情的
+     * 接口按需拉取，避免 SSE 事件过大；失败或空结果时回传提示文本，便于直接看到原因。</p>
+     *
+     * <p>标识来自 {@link TextbookToolBuilder.HitReporter} 上报的原始命中，而不是解析工具返回文本。
+     * 模型侧的返回只保留 titlePath/sectionId/content，若仍靠反解文本取 chunkId，
+     * 就等于强迫这些 ID 回到模型上下文里。</p>
+     *
+     * @param hits 本次工具调用上报的原始命中，没有则为 null
      */
-    private void reportToolExecution(SseEmitter emitter, ToolExecution execution) {
+    private Map<String, Object> toolEvent(ToolExecution execution, List<Map<String, Object>> hits) {
         try {
             JSONObject event = new JSONObject();
             event.put("toolName", execution.request().name());
             event.put("arguments", execution.request().arguments());
             String result = execution.result();
             event.put("resultLength", result == null ? 0 : result.length());
-            List<Map<String, Object>> hits = extractHits(result);
-            if (hits != null) {
+            if (hits != null && !hits.isEmpty()) {
                 event.put("hitCount", hits.size());
-                event.put("hits", hits);
+                event.put("hits", hits.stream().map(TextbookToolBuilder::identifyHit).toList());
             } else {
                 // 检索失败或空结果时没有分片可给，直接回传提示文本
                 event.put("resultPreview", preview(result));
             }
-            send(emitter, "tool", event);
+            return event;
         } catch (Exception e) {
             log.debug("上报工具调用失败：{}", e.getMessage());
-        }
-    }
-
-    /**
-     * 从工具返回的 JSON 里提取分片标识。
-     *
-     * <p>只有检索类工具会返回分片数组；目录、图谱等返回结构不同，
-     * 或返回的是纯文本提示（失败/空结果）时返回 null，由调用方回退到文本预览。</p>
-     */
-    private List<Map<String, Object>> extractHits(String result) {
-        if (result == null || result.isBlank() || !result.startsWith("[")) return null;
-        try {
-            List<Map<String, Object>> parsed = JSON.parseObject(result,
-                    new TypeReference<List<Map<String, Object>>>() { });
-            if (parsed == null || parsed.isEmpty()) return null;
-            // 只有带 chunkId 的才是分片；目录节点没有 chunkId，不属于分片
-            boolean looksLikeHits = parsed.stream().allMatch(item -> item.containsKey("chunkId"));
-            if (!looksLikeHits) return null;
-            return parsed.stream().map(TextbookToolBuilder::identifyHit).toList();
-        } catch (Exception e) {
-            log.debug("解析工具返回的分片失败：{}", e.getMessage());
             return null;
         }
     }
@@ -215,11 +391,15 @@ public class TextbookChatService {
         }
     }
 
-    /** 应用只在页面上配了部分采样参数时，未配置的项保持平台默认。 */
-    private void applySamplingParams(AIChatParams chatParams, TextbookAgentResolver.ResolvedAgent agent) {
+    /**
+     * 应用只在页面上配了部分采样参数时，温度与 topP 保持平台默认。
+     *
+     * <p>输出上限例外：没配置也要给默认值，否则重复退化一旦发生就没有尽头。</p>
+     */
+    static void applySamplingParams(AIChatParams chatParams, TextbookAgentResolver.ResolvedAgent agent) {
         if (agent.temperature() != null) chatParams.setTemperature(agent.temperature());
         if (agent.topP() != null) chatParams.setTopP(agent.topP());
-        if (agent.maxTokens() != null) chatParams.setMaxTokens(agent.maxTokens());
+        chatParams.setMaxTokens(agent.maxTokens() == null ? DEFAULT_MAX_TOKENS : agent.maxTokens());
     }
 
     /**
@@ -227,14 +407,18 @@ public class TextbookChatService {
      *
      * <p>不能直接抛异常：全局异常处理器会试图以 {@code text/event-stream} 序列化 Result 而再次失败。</p>
      */
-    private SseEmitter buildErrorEmitter(String errorMessage) {
+    private SseEmitter buildErrorEmitter(Object errorMessage) {
         SseEmitter emitter = new SseEmitter(0L);
-        try {
-            emitter.send(SseEmitter.event().name("error").data(errorMessage));
-            emitter.complete();
-        } catch (Exception e) {
-            log.debug("教材问答错误流发送失败：{}", e.getMessage());
+        Map<String, Object> event = new LinkedHashMap<>();
+        if (errorMessage instanceof Map<?, ?> payload) {
+            payload.forEach((key, value) -> event.put(String.valueOf(key), value));
+        } else {
+            event.put("code", 50001);
+            event.put("message", String.valueOf(errorMessage));
         }
+        event.put("answer", "");
+        send(emitter, "error", event);
+        emitter.complete();
         return emitter;
     }
 
