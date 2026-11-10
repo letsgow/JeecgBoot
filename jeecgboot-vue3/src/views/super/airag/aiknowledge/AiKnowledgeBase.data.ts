@@ -131,6 +131,18 @@ export const formSchema: FormSchema[] = [
     ifShow: ({ values }) => values.type !== 'memory' && values.enableSegment === true && values.separator === 'custom' && values.segmentStrategy !== 'auto',
   },
   {
+    label: '严格按照分段策略分片',
+    field: 'strictSegment',
+    component: 'Switch',
+    defaultValue: false,
+    ifShow: ({ values }) => values.type !== 'memory' && values.enableSegment === true && values.segmentStrategy === 'custom',
+    componentProps: {
+      checkedChildren: '是',
+      unCheckedChildren: '否',
+    },
+    helpMessage: '开启后，每个分段标识符之间的内容独立成一片，不再参考"分段最大长度"合并或硬切（适合一问一片的问答文档）；关闭则按最大长度合并相邻内容',
+  },
+  {
     label: '分段最大长度',
     field: 'maxSegment',
     component: 'InputNumber',
@@ -295,6 +307,18 @@ export const docSegmentSchema: FormSchema[] = [
     component: 'Input',
     required: true,
     ifShow: ({ values }) => values.separator === 'custom' && values.segmentStrategy !== 'auto',
+  },
+  {
+    label: '严格按照分段策略分片',
+    field: 'strictSegment',
+    component: 'Switch',
+    defaultValue: false,
+    ifShow: ({ values }) => values.segmentStrategy === 'custom',
+    componentProps: {
+      checkedChildren: '是',
+      unCheckedChildren: '否',
+    },
+    helpMessage: '开启后，每个分段标识符之间的内容独立成一片，不再参考"分段最大长度"合并或硬切（适合一问一片的问答文档）；关闭则按最大长度合并相邻内容',
   },
   {
     label: '分段最大长度',

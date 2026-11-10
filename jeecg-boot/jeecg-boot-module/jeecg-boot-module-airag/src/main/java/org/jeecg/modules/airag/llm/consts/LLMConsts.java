@@ -316,4 +316,9 @@ public class LLMConsts {
      * 删除所有URL和电子邮箱地址
      */
     public static final String TEXT_RULES_REMOVE_URLS_EMAILS = "removeUrlsEmails";
+
+    /**
+     * 是否严格按照分段策略分片（true：每个分段标识符之间的内容独立成片，不再参考最大分段长度合并或硬切）
+     */
+    public static final String STRICT_SEGMENT = "strictSegment";
 }

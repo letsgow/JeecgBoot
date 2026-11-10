@@ -316,8 +316,15 @@ public class EmbeddingHandler implements IEmbeddingHandler {
                         // 处理转义字符
                         splitChar = splitChar.replace("\\n", "\n").replace("\\t", "\t").replace("\\r", "\r");
                         String textRules = json.getString(LLMConsts.TEXT_RULES);
-                        
-                        splitter = new CustomDocumentSplitter(textRules, splitChar, maxSegment, overlapSize);
+                        //update-begin---author:claude ---date:2026-11-10  for：严格按照分段策略分片（一问一片）时不再参考最大分段长度-----------
+                        // 是否严格按照分段策略分片：true 时每个分隔符之间的内容独立成片，不与相邻内容合并、也不按最大长度硬切
+                        boolean strictSegment = Boolean.TRUE.equals(json.getBoolean(LLMConsts.STRICT_SEGMENT));
+                        if (strictSegment && oConvertUtils.isNotEmpty(textRules) && textRules.contains(LLMConsts.TEXT_RULES_CLEAN_SPACES)) {
+                            // 清洗规则会把连续换行压成空格，换行类分隔符随之失效，严格模式下会导致整篇文档只有 1 个分片
+                            log.warn("分段策略开启了严格按标识符分片，同时勾选了【替换掉连续的空格、换行符和制表符】，换行类分隔符将被抹掉，请确认该配置是否符合预期");
+                        }
+                        splitter = new CustomDocumentSplitter(textRules, splitChar, maxSegment, overlapSize, strictSegment);
+                        //update-end---author:claude ---date:2026-11-10  for：严格按照分段策略分片（一问一片）时不再参考最大分段长度-----------
                     }
                 }
             } catch (Exception e) {

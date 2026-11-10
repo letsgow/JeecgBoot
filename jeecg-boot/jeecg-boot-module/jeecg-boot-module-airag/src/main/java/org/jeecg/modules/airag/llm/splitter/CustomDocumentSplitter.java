@@ -36,11 +36,23 @@ public class CustomDocumentSplitter implements DocumentSplitter {
      */
     private final int overlapSize;
 
+    /**
+     * 是否严格按照分段策略分片。
+     * true：每个分段标识符之间的内容独立成片，既不与相邻内容合并，也不按最大长度硬切；
+     * false：按最大长度合并相邻内容，单个片段超长时才硬切（默认行为）。
+     */
+    private final boolean strictSegment;
+
     public CustomDocumentSplitter(String textRules, String separator, int segmentSize, int overlapSize) {
+        this(textRules, separator, segmentSize, overlapSize, false);
+    }
+
+    public CustomDocumentSplitter(String textRules, String separator, int segmentSize, int overlapSize, boolean strictSegment) {
         this.textRules = textRules;
         this.separator = separator;
         this.segmentSize = segmentSize;
         this.overlapSize = overlapSize;
+        this.strictSegment = strictSegment;
     }
 
     @Override
@@ -65,6 +77,10 @@ public class CustomDocumentSplitter implements DocumentSplitter {
         }
         //根据定义的分词进行分割
         String[] parts = text.split(java.util.regex.Pattern.quote(separator));
+        // 严格模式：每个分隔符之间的内容直接成片，忽略最大长度与重叠度
+        if (strictSegment) {
+            return splitStrictlyBySeparator(parts, document);
+        }
         //存放TextSegment的集合
         List<TextSegment> segments = new ArrayList<>();
         //存放文本的集合
@@ -152,6 +168,27 @@ public class CustomDocumentSplitter implements DocumentSplitter {
             if (oConvertUtils.isNotEmpty(segmentText)) {
                 segments.add(TextSegment.from(segmentText, document.metadata()));
             }
+        }
+        return segments;
+    }
+
+    /**
+     * 严格按分隔符分段：每个分隔符之间的内容单独成片。
+     * 不与相邻内容合并、不按最大长度硬切、不做重叠，只过滤空白片段，
+     * 因此单个片段可能超过 segmentSize，适合"一问一片"这类语义边界清晰的文档。
+     *
+     * @param parts    按分隔符切分后的文本片段
+     * @param document 原始文档（用于元数据）
+     * @return 分段结果
+     */
+    private List<TextSegment> splitStrictlyBySeparator(String[] parts, Document document) {
+        List<TextSegment> segments = new ArrayList<>();
+        for (String part : parts) {
+            String segmentText = part == null ? null : part.trim();
+            if (oConvertUtils.isEmpty(segmentText)) {
+                continue;
+            }
+            segments.add(TextSegment.from(segmentText, document.metadata()));
         }
         return segments;
     }

@@ -30,6 +30,7 @@
               <a-descriptions-item label="最大长度">{{ knowledgeDefaultSegment.maxSegment }}</a-descriptions-item>
               <a-descriptions-item label="重叠度%">{{ knowledgeDefaultSegment.overlap }}</a-descriptions-item>
               <a-descriptions-item v-if="knowledgeDefaultSegment.segmentStrategy === 'custom'" label="分段标识符">{{ knowledgeDefaultSegment.separator === 'custom' ? knowledgeDefaultSegment.customSeparator : knowledgeDefaultSegment.separator }}</a-descriptions-item>
+              <a-descriptions-item v-if="knowledgeDefaultSegment.segmentStrategy === 'custom'" label="严格按照分段策略分片">{{ knowledgeDefaultSegment.strictSegment ? '是' : '否' }}</a-descriptions-item>
             </a-descriptions>
           </div>
         </div>
@@ -157,19 +158,20 @@
                 separator: meta.separator,
                 preprocessingRules: meta.preprocessingRules,
                 customSeparator: strategy === 'custom' ? meta.customSeparator : '',
+                strictSegment: meta.strictSegment === true,
               };
             }
             //update-end---wangshuai---date:20260414  for：【QQYUN-14932】创建知识库时，可以创建一个分段策略，知识库里面的文档默认使用知识库的分段策略------------
           } else {
             useKnowledgeDefault.value = knowledgeDefaultSegment.value ? 'default' : 'custom';
-            segmentMetadataRef.value = { segmentStrategy: 'auto', separator: '\\n', maxSegment: 800, overlap: 10 };
+            segmentMetadataRef.value = { segmentStrategy: 'auto', separator: '\\n', maxSegment: 800, overlap: 10, strictSegment: false };
           }
         } else {
           knowledgeId.value = data.knowledgeId;
           docType.value = data.type || '';
           // 新建时：有知识库默认策略则默认选中"使用知识库默认"
           useKnowledgeDefault.value = knowledgeDefaultSegment.value ? 'default' : 'custom';
-          segmentMetadataRef.value = { segmentStrategy: 'auto', separator: '\\n', maxSegment: 800, overlap: 10 };
+          segmentMetadataRef.value = { segmentStrategy: 'auto', separator: '\\n', maxSegment: 800, overlap: 10, strictSegment: false };
           await setFieldsValue({ type: data.type });
         }
         setModalProps({ bodyStyle: { padding: '10px' } });
@@ -219,6 +221,7 @@
                 separator: segmentFormValues.separator,
                 customSeparator: segmentFormValues.customSeparator,
                 textRules: segmentFormValues.textRules,
+                strictSegment: segmentFormValues.strictSegment === true,
               };
             }
             // update-end--author:wangshuai--date:2026-04-09--for:【issue/9418】AI知识库上传文件太大向量化失败

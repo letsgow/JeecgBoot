@@ -73,6 +73,7 @@
                 record.separator = meta.separator;
                 record.customSeparator = meta.customSeparator;
                 record.textRules = meta.textRules;
+                record.strictSegment = meta.strictSegment === true;
               }
             } catch (_e) {}
           }
@@ -92,7 +93,7 @@
           let values = await validate();
           //update-begin---wangshuai---date:20260414  for：【QQYUN-14932】创建知识库时，可以创建一个分段策略，知识库里面的文档默认使用知识库的分段策略------------
           // 将分段策略字段打包到 metadata
-          const { enableSegment, segmentStrategy, separator, customSeparator, maxSegment, overlap, textRules, ...rest } = values;
+          const { enableSegment, segmentStrategy, separator, customSeparator, maxSegment, overlap, textRules, strictSegment, ...rest } = values;
           let params: any = { ...rest };
           if (enableSegment) {
             const meta: any = {
@@ -105,6 +106,7 @@
               meta.separator = separator;
               meta.customSeparator = customSeparator;
               meta.textRules = textRules;
+              meta.strictSegment = strictSegment === true;
             }
             params.metadata = JSON.stringify(meta);
           } else {
