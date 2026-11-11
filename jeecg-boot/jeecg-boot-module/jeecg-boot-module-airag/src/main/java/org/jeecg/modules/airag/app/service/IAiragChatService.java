@@ -33,6 +33,12 @@ public interface IAiragChatService {
      */
     SseEmitter debugApp(AppDebugParams appDebugParams);
 
+    /** 根据已保存的应用配置，非流式返回完整回答。 */
+    ChatCompletionResult completions(ChatSendParams chatSendParams);
+
+    /** 使用未保存的应用配置进行非流式调试。 */
+    ChatCompletionResult debugAppCompletions(AppDebugParams appDebugParams);
+
     /**
      * 停止响应
      *

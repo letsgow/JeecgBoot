@@ -16,8 +16,10 @@ import org.jeecg.modules.airag.app.consts.AiAppConsts;
 import org.jeecg.modules.airag.app.entity.AiragApp;
 import org.jeecg.modules.airag.app.service.IAiragAppService;
 import org.jeecg.modules.airag.app.service.IAiragChatService;
+import org.jeecg.modules.airag.app.service.impl.AiragChatRateLimitService;
 import org.jeecg.modules.airag.app.vo.AiArticleWriteVersionVo;
 import org.jeecg.modules.airag.app.vo.AppDebugParams;
+import org.jeecg.modules.airag.app.vo.ChatCompletionResult;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
@@ -43,6 +45,9 @@ public class AiragAppController extends JeecgController<AiragApp, IAiragAppServi
 
     @Autowired
     private IAiragChatService airagChatService;
+
+    @Autowired
+    private AiragChatRateLimitService rateLimitService;
 
     /**
      * 分页列表查询
@@ -219,6 +224,13 @@ public class AiragAppController extends JeecgController<AiragApp, IAiragAppServi
     @PostMapping(value = "/debug")
     public SseEmitter debugApp(@RequestBody AppDebugParams appDebugParams) {
         return airagChatService.debugApp(appDebugParams);
+    }
+
+    /** 非流式调试沿用后台登录鉴权，不开放匿名传入应用配置。 */
+    @PostMapping(value = "/debug/completions", produces = "application/json")
+    public Result<ChatCompletionResult> debugAppCompletions(@RequestBody AppDebugParams params, HttpServletRequest request) {
+        rateLimitService.checkSendLimit(request);
+        return Result.OK(airagChatService.debugAppCompletions(params));
     }
 
     /**

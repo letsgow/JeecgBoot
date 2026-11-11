@@ -36,6 +36,7 @@ import org.jeecg.modules.airag.app.consts.Prompts;
 import org.jeecg.modules.airag.app.entity.AiragApp;
 import org.jeecg.modules.airag.app.enums.ImageSizeEnum;
 import org.jeecg.modules.airag.app.mapper.AiragAppMapper;
+import org.jeecg.modules.airag.app.history.ChatHistoryRecorder;
 import org.jeecg.modules.airag.app.service.IAiragChatService;
 import org.jeecg.modules.airag.app.service.IAiragVariableService;
 import org.jeecg.modules.airag.app.vo.*;
@@ -142,6 +143,19 @@ public class AiragChatServiceImpl implements IAiragChatService {
     @Autowired
     AiRagConfigBean aiRagConfigBean;
 
+    @Autowired
+    private ChatHistoryRecorder historyRecorder;
+
+    private void beginArchive(ChatSendParams params, ChatConversation conversation, String requestId, String topicId, String mode) {
+        if (historyRecorder != null && !(params instanceof AppDebugParams)) {
+            historyRecorder.begin(params, conversation, requestId, topicId, mode);
+        }
+    }
+
+    private void finishArchive(String requestId, String status, String answer, Throwable error) {
+        if (historyRecorder != null) historyRecorder.finish(requestId, status, answer, error);
+    }
+
     /**
      * 重新接收消息
      */
@@ -149,13 +163,18 @@ public class AiragChatServiceImpl implements IAiragChatService {
 
     @Override
     public SseEmitter send(ChatSendParams chatSendParams) {
+        ChatConversation conversation = prepareChatConversation(chatSendParams);
+        String topicId = oConvertUtils.getString(chatSendParams.getTopicId(), UUIDGenerator.generate());
+        return doChat(conversation, topicId, chatSendParams);
+    }
+
+    private ChatConversation prepareChatConversation(ChatSendParams chatSendParams) {
         AssertUtils.assertNotEmpty("参数异常", chatSendParams);
         String userMessage = chatSendParams.getContent();
         AssertUtils.assertNotEmpty("至少发送一条消息", userMessage);
 
         // 获取会话信息
         String conversationId = chatSendParams.getConversationId();
-        String topicId = oConvertUtils.getString(chatSendParams.getTopicId(), UUIDGenerator.generate());
         // 获取app信息
         AiragApp app = null;
         if (oConvertUtils.isNotEmpty(chatSendParams.getAppId())) {
@@ -185,12 +204,18 @@ public class AiragChatServiceImpl implements IAiragChatService {
         }
         // 保存变量
         saveVariables(app);
-        // 发送消息
-        return doChat(chatConversation, topicId, chatSendParams);
+        return chatConversation;
     }
 
     @Override
     public SseEmitter debugApp(AppDebugParams appDebugParams) {
+        ChatConversation conversation = prepareDebugConversation(appDebugParams);
+        SseEmitter emitter = doChat(conversation, conversation.getId(), appDebugParams);
+        saveChatConversation(conversation, true, null, "");
+        return emitter;
+    }
+
+    private ChatConversation prepareDebugConversation(AppDebugParams appDebugParams) {
         AssertUtils.assertNotEmpty("参数异常", appDebugParams);
         String userMessage = appDebugParams.getContent();
         AssertUtils.assertNotEmpty("至少发送一条消息", userMessage);
@@ -211,13 +236,105 @@ public class AiragChatServiceImpl implements IAiragChatService {
             chatConversation.setFlowInputs(appDebugParams.getFlowInputs());
         }
         //update-end---author:chenrui ---date:20251106  for：[issues/8545]新建AI应用的时候只能选择没有自定义参数的AI流程------------
-        // 发送消息
-        SseEmitter emitter = doChat(chatConversation, topicId, appDebugParams);
-        //保存会话
-        //update-begin---author:wangshuai---date:2025-12-10---for:【QQYUN-14127】【AI】AI应用门户---
-        saveChatConversation(chatConversation, true, null, "");
-        //update-end---author:wangshuai---date:2025-12-10---for:【QQYUN-14127】【AI】AI应用门户---
-        return emitter;
+        return chatConversation;
+    }
+
+    @Override
+    public ChatCompletionResult completions(ChatSendParams params) {
+        ChatConversation conversation = prepareChatConversation(params);
+        String topicId = oConvertUtils.getString(params.getTopicId(), UUIDGenerator.generate());
+        return doCompletions(conversation, topicId, params, false);
+    }
+
+    @Override
+    public ChatCompletionResult debugAppCompletions(AppDebugParams params) {
+        ChatConversation conversation = prepareDebugConversation(params);
+        return doCompletions(conversation, conversation.getId(), params, true);
+    }
+
+    /** 不创建 SSE，也不通过收集流式分片模拟非流式响应。 */
+    private ChatCompletionResult doCompletions(ChatConversation conversation, String topicId,
+                                               ChatSendParams sendParams, boolean debug) {
+        String requestId = UUIDGenerator.generate();
+        if (!debug) beginArchive(sendParams, conversation, requestId, topicId, "BLOCKING");
+        try {
+            ChatCompletionResult result = executeCompletions(conversation, topicId, sendParams, debug, requestId);
+            finishArchive(requestId, "SUCCESS", result.getContent(), null);
+            return result;
+        } catch (RuntimeException | Error error) {
+            finishArchive(requestId, ChatHistoryRecorder.failureStatus(error), null, error);
+            throw error;
+        }
+    }
+
+    private ChatCompletionResult executeCompletions(ChatConversation conversation, String topicId,
+                                                     ChatSendParams sendParams, boolean debug, String requestId) {
+        HttpServletRequest httpRequest = SpringContextUtils.getHttpServletRequest();
+        List<ChatMessage> messages = collateMessage(conversation, topicId);
+        String content = sendParams.getContent();
+        if (!CollectionUtils.isEmpty(sendParams.getFiles())) {
+            content = buildContentWithFiles(content, sendParams.getFiles());
+        }
+        UserMessage userMessage = aiChatHandler.buildUserMessage(content, sendParams.getImages());
+        appendMessage(messages, userMessage, conversation, topicId, sendParams.getFiles(), sendParams.getContent());
+
+        AiragApp app = conversation.getApp();
+        String answer;
+        if (Boolean.TRUE.equals(sendParams.getEnableDraw())) {
+            answer = generateChatImages(sendParams, conversation);
+        } else if (AiAppConsts.APP_TYPE_CHAT_FLOW.equals(app.getType())) {
+            FlowRunParams flowParams = buildFlowRunParams(requestId, app.getFlowId(), conversation, topicId, sendParams);
+            flowParams.setResponseMode(FlowConsts.FLOW_RESPONSE_MODE_BLOCKING);
+            Object rawResult = airagFlowService.runFlow(flowParams);
+            if (!(rawResult instanceof Result<?> result)) {
+                throw new JeecgBootBizTipException("流程未返回非流式结果");
+            }
+            if (!result.isSuccess()) {
+                throw new JeecgBootBizTipException(oConvertUtils.getString(result.getMessage(), "流程执行失败"));
+            }
+            Object output = result.getResult();
+            answer = output instanceof String ? (String) output : output == null ? null : JSON.toJSONString(output);
+        } else {
+            boolean defaultApp = AiAppConsts.DEFAULT_APP_ID.equals(app.getId());
+            AppChatContext context = defaultApp
+                    ? new AppChatContext(null, new AIChatParams(), null)
+                    : buildAppChatContext(messages, conversation, topicId, sendParams, app.getFlowId(), app.getMemoryId());
+            AIChatParams chatParams = context.params();
+            Set<String> executedTools = new HashSet<>();
+            try {
+                chatParams.setEnableSearch(sendParams.getEnableSearch());
+                chatParams.setReturnThinking(sendParams.getEnableThink());
+                prepareDefaultChatParams(conversation, chatParams, httpRequest);
+                // 记录变量工具执行，保留普通聊天的变量更新后记忆写入行为。
+                if (chatParams.getTools() != null) {
+                    Map<ToolSpecification, ToolExecutor> tools = new HashMap<>();
+                    chatParams.getTools().forEach((spec, executor) -> tools.put(spec, (request, memoryId) -> {
+                        String result = executor.execute(request, memoryId);
+                        executedTools.add(request.name());
+                        return result;
+                    }));
+                    chatParams.setTools(tools);
+                }
+                answer = defaultApp ? aiChatHandler.completionsByDefaultModel(messages, chatParams)
+                        : aiChatHandler.completions(context.modelId(), messages, chatParams);
+                if (StrUtil.isBlank(answer)) {
+                    throw new JeecgBootBizTipException("大模型未返回有效回答，请稍后重试");
+                }
+                if (context.generatedImageGenerator() != null) {
+                    String text = imageGenerationContentAssembler.removeGeneratedImageMarkdown(answer);
+                    answer = imageGenerationContentAssembler.mergeGeneratedImages(text, context.generatedImageGenerator().apply(text));
+                }
+                saveMemoryAfterVariableUpdate(app, messages, executedTools);
+            } finally {
+                chatParams.closeMcpConnections();
+            }
+        }
+        if (StrUtil.isBlank(answer)) {
+            throw new JeecgBootBizTipException("应用未返回有效回答，请检查应用配置");
+        }
+        appendMessage(messages, AiMessage.from(answer), conversation, topicId);
+        saveChatConversation(conversation, debug, httpRequest, debug ? "" : sendParams.getSessionType());
+        return new ChatCompletionResult(requestId, conversation.getId(), topicId, answer);
     }
 
 	/**
@@ -243,6 +360,7 @@ public class AiragChatServiceImpl implements IAiragChatService {
         // 从缓存中获取对应的SseEmitter
         SseEmitter emitter = AiragLocalCache.get(AiragConsts.CACHE_TYPE_SSE, requestId);
         if (emitter != null) {
+            finishArchive(requestId, "CANCELLED", null, null);
             closeSSE(emitter, new EventData(requestId, null, EventData.EVENT_MESSAGE_END));
             return Result.ok("会话已成功终止");
         } else {
@@ -1047,6 +1165,7 @@ public class AiragChatServiceImpl implements IAiragChatService {
         AiragApp aiApp = chatConversation.getApp();
         // 每次会话都生成一个新的,用来缓存emitter
         String requestId = UUIDGenerator.generate();
+        beginArchive(sendParams, chatConversation, requestId, topicId, "STREAM");
         SseEmitter emitter = createSSE(requestId);
         // 缓存emitter
         AiragLocalCache.put(AiragConsts.CACHE_TYPE_SSE, requestId, emitter);
@@ -1106,6 +1225,7 @@ public class AiragChatServiceImpl implements IAiragChatService {
             eventRequestId.setData(EventMessageData.builder().message("").build());
             sendMessage2Client(emitter, eventRequestId);
         } catch (Throwable e) {
+            finishArchive(requestId, ChatHistoryRecorder.failureStatus(e), null, e);
             log.error(e.getMessage(), e);
             EventData eventData = new EventData(requestId, null, EventData.EVENT_FLOW_ERROR, chatConversation.getId(), topicId);
             eventData.setData(EventFlowData.builder().success(false).message(e.getMessage()).build());
@@ -1126,55 +1246,46 @@ public class AiragChatServiceImpl implements IAiragChatService {
      * @return
      */
     private SseEmitter genImageChat(SseEmitter emitter, ChatSendParams sendParams, String requestId, List<ChatMessage> messages, ChatConversation chatConversation, String topicId) {
-        AIChatParams aiChatParams = new AIChatParams();
-        //update-begin---author:wangshuai---date:2026-01-26---for: 【QQYUN-14615】应用门户加入新工具：取绘画id---
-        String drawModelId = sendParams.getDrawModelId();
-        if(oConvertUtils.isEmpty(sendParams.getDrawModelId())){
-            AiragApp app = chatConversation.getApp();
-            String metadata = app.getMetadata();
-            if(oConvertUtils.isNotEmpty(metadata) && metadata.contains("drawModelId")){
-                drawModelId = JSONObject.parseObject(metadata).getString("drawModelId");
-            }
-        }
-        //AssertUtils.assertNotEmpty("请选择绘画模型", drawModelId);
         try {
-            List<String> images = sendParams.getImages();
-            List<Map<String, Object>> imageList;
-            if(CollectionUtils.isEmpty(images)) {
-                //生成图片
-                imageList = aiChatHandler.imageGenerate(drawModelId, sendParams.getContent(), aiChatParams);
-            } else {
-                //图生图
-                imageList = aiChatHandler.imageEdit(drawModelId, sendParams.getContent(), images, aiChatParams);
-            }
-            // 记录历史消息
-            String imageMarkdown = imageList.stream().map(map -> {
-                String newUrl = this.uploadImage(map);
-                return "![](" + newUrl + ")";
-            }).collect(Collectors.joining("\n"));
-            //update-end---author:wangshuai---date:2026-01-26---for:【QQYUN-14615】应用门户加入新工具：取绘画id---
+            String imageMarkdown = generateChatImages(sendParams, chatConversation);
             AiMessage aiMessage = new AiMessage(imageMarkdown);
             appendMessage(messages, aiMessage, chatConversation, topicId);
-            // 处理绘画结果并通过SSE返回给客户端
             EventData eventData = new EventData(requestId, null, EventData.EVENT_MESSAGE, chatConversation.getId(), topicId);
-            EventMessageData messageEventData = EventMessageData.builder().message(imageMarkdown).build();
-            eventData.setData(messageEventData);
-            eventData.setRequestId(requestId);
+            eventData.setData(EventMessageData.builder().message(imageMarkdown).build());
             sendMessage2Client(emitter, eventData);
-            // 保存会话
             saveChatConversation(chatConversation, false, SpringContextUtils.getHttpServletRequest(), sendParams.getSessionType());
+            finishArchive(requestId, "SUCCESS", imageMarkdown, null);
             eventData = new EventData(requestId, null, EventData.EVENT_MESSAGE_END, chatConversation.getId(), topicId);
-            eventData.setRequestId(requestId);
             sendMessage2Client(emitter, eventData);
         } catch (Exception e) {
+            finishArchive(requestId, ChatHistoryRecorder.failureStatus(e), null, e);
             log.error("绘画AI调用异常", e);
             EventData errorEventData = new EventData(requestId, null, EventData.EVENT_FLOW_ERROR, chatConversation.getId(), topicId);
-            EventMessageData messageEventData = EventMessageData.builder().message("绘画AI调用失败：" + e.getMessage()).build();
-            errorEventData.setData(messageEventData);
-            errorEventData.setRequestId(requestId);
+            errorEventData.setData(EventMessageData.builder().message("绘画AI调用失败：" + e.getMessage()).build());
             closeSSE(emitter, errorEventData);
         }
         return emitter;
+    }
+
+    private String generateChatImages(ChatSendParams sendParams, ChatConversation chatConversation) {
+        AIChatParams aiChatParams = new AIChatParams();
+        String drawModelId = sendParams.getDrawModelId();
+        if (oConvertUtils.isEmpty(drawModelId)) {
+            AiragApp app = chatConversation.getApp();
+            String metadata = app.getMetadata();
+            if (oConvertUtils.isNotEmpty(metadata)) {
+                drawModelId = JSONObject.parseObject(metadata).getString("drawModelId");
+            }
+        }
+        List<String> images = sendParams.getImages();
+        List<Map<String, Object>> imageList;
+        if (CollectionUtils.isEmpty(images)) {
+            imageList = aiChatHandler.imageGenerate(drawModelId, sendParams.getContent(), aiChatParams);
+        } else {
+            imageList = aiChatHandler.imageEdit(drawModelId, sendParams.getContent(), images, aiChatParams);
+        }
+        return imageList.stream().map(map -> "![](" + this.uploadImage(map) + ")")
+                .collect(Collectors.joining("\n"));
     }
 
     /**
@@ -1189,7 +1300,7 @@ public class AiragChatServiceImpl implements IAiragChatService {
      * @author chenrui
      * @date 2025/2/27 14:55
      */
-    private void sendWithFlow(String requestId, String flowId, ChatConversation chatConversation, String topicId, List<ChatMessage> messages, ChatSendParams sendParams) {
+    private FlowRunParams buildFlowRunParams(String requestId, String flowId, ChatConversation chatConversation, String topicId, ChatSendParams sendParams) {
         FlowRunParams flowRunParams = new FlowRunParams();
         flowRunParams.setRequestId(requestId);
         flowRunParams.setFlowId(flowId);
@@ -1227,10 +1338,19 @@ public class AiragChatServiceImpl implements IAiragChatService {
         flowRunParams.setInputParams(flowInputParams);
         HttpServletRequest httpRequest = SpringContextUtils.getHttpServletRequest();
         flowRunParams.setHttpRequest(httpRequest);
+        return flowRunParams;
+    }
+
+    private void sendWithFlow(String requestId, String flowId, ChatConversation chatConversation, String topicId, List<ChatMessage> messages, ChatSendParams sendParams) {
+        FlowRunParams flowRunParams = buildFlowRunParams(requestId, flowId, chatConversation, topicId, sendParams);
+        HttpServletRequest httpRequest = flowRunParams.getHttpRequest();
         // 流程结束后,记录ai返回并保存会话
         // sse
         SseEmitter emitter = AiragLocalCache.get(AiragConsts.CACHE_TYPE_SSE, requestId);
         flowRunParams.setEventCallback(eventData -> {
+            if (EventData.EVENT_FLOW_ERROR.equals(eventData.getEvent())) {
+                finishArchive(requestId, "FAILED", null, null);
+            }
             if (EventData.EVENT_FLOW_FINISHED.equals(eventData.getEvent())) {
                 // 打印耗时日志
                 printChatDuration(requestId, "流程执行完毕");
@@ -1258,9 +1378,13 @@ public class AiragChatServiceImpl implements IAiragChatService {
                         // 保存会话
                         //update-begin---author:wangshuai---date:2025-12-10---for:【QQYUN-14127】【AI】AI应用门户---
                         saveChatConversation(chatConversation, false, httpRequest, sendParams.getSessionType());
+                        finishArchive(requestId, "SUCCESS", aiMessage.text(), null);
                         //update-end---author:wangshuai---date:2025-12-10---for:【QQYUN-14127】【AI】AI应用门户---
+                    } else {
+                        finishArchive(requestId, "FAILED", null, null);
                     }
                 }else{
+                    finishArchive(requestId, "FAILED", null, null);
                     //update-begin---author:chenrui ---date:20250425  for：[QQYUN-12203]AI 聊天，超时或者服务器报错，给个友好提示------------
                     // 失败
                     String message = data.getMessage();
@@ -1298,6 +1422,15 @@ public class AiragChatServiceImpl implements IAiragChatService {
      * @date 2025/2/28 10:41
      */
     private void sendWithAppChat(String requestId, List<ChatMessage> messages, ChatConversation chatConversation, String topicId, ChatSendParams sendParams, String flowId, String memoryId) {
+        AppChatContext context = buildAppChatContext(messages, chatConversation, topicId, sendParams, flowId, memoryId);
+        printChatDuration(requestId, "构造应用自定义参数完成");
+        sendWithDefault(requestId, chatConversation, topicId, context.modelId(), messages, context.params(), sendParams.getSessionType(), context.generatedImageGenerator());
+    }
+
+    private record AppChatContext(String modelId, AIChatParams params, Function<String, List<String>> generatedImageGenerator) {}
+
+    /** 两种返回方式共用应用提示词、知识库参数和工具配置。 */
+    private AppChatContext buildAppChatContext(List<ChatMessage> messages, ChatConversation chatConversation, String topicId, ChatSendParams sendParams, String flowId, String memoryId) {
         AiragApp aiApp = chatConversation.getApp();
         String modelId = aiApp.getModelId();
         AssertUtils.assertNotEmpty("请先选择模型", modelId);
@@ -1432,14 +1565,7 @@ public class AiragChatServiceImpl implements IAiragChatService {
         fillSkillsParams(aiChatParams);
         //update-end---author:wangshuai---date:2026-03-18---for:【QQYUN-14935】Langchain4j 新版支持 Agent Skills，重新定义 Java AI 应用的能力边界---
 
-        // 打印流程耗时日志
-        printChatDuration(requestId, "构造应用自定义参数完成");
-        // 发消息
-        //update-begin---author:wangshuai---date:2025-12-10---for:【QQYUN-14127】【AI】AI应用门户---
-        //update-begin---author:scott ---date:20260810  for：AI应用支持智能识别和图文混合生成-----------
-        sendWithDefault(requestId, chatConversation, topicId, modelId, messages, aiChatParams, sendParams.getSessionType(), generatedImageGenerator);
-        //update-end---author:scott ---date:20260810  for：AI应用支持智能识别和图文混合生成-----------
-        //update-end---author:wangshuai---date:2025-12-10---for:【QQYUN-14127】【AI】AI应用门户---
+        return new AppChatContext(modelId, aiChatParams, generatedImageGenerator);
     }
 
     /**
@@ -1542,35 +1668,7 @@ public class AiragChatServiceImpl implements IAiragChatService {
             aiChatParams = new AIChatParams();
         }
         HttpServletRequest httpRequest = SpringContextUtils.getHttpServletRequest();
-        // 如果是默认app,加载系统默认工具
-        if(chatConversation.getApp().getId().equals(AiAppConsts.DEFAULT_APP_ID)){
-            // Security fix: 仅已登录用户可加载敏感业务工具(add_user,grant_user_roles等),匿名用户仍可正常使用AI聊天
-            String currentUser = getUsername(httpRequest);
-            if (oConvertUtils.isNotEmpty(currentUser)) {
-                aiChatParams.setTools(jeecgToolsProvider.getDefaultTools());
-            }
-        }
-        //update-begin---author:wangshuai ---date:2026-04-15  for：Brave Search配置迁移到AiRagConfigBean，仅在联网搜索开启时注入工具-----------
-        // Brave Search 联网检索工具：前端 enableSearch=true 且 apiKey 已配置时才注入
-        if (Boolean.TRUE.equals(aiChatParams.getEnableSearch())) {
-            Map<ToolSpecification, ToolExecutor> braveTools = BraveSearchToolBuilder.buildTools(aiRagConfigBean.getBraveSearch());
-            if (!braveTools.isEmpty()) {
-                Map<ToolSpecification, ToolExecutor> existing = aiChatParams.getTools();
-                if (existing == null) {
-                    existing = new HashMap<>();
-                }
-                existing.putAll(braveTools);
-                aiChatParams.setTools(existing);
-            }
-        }
-        //update-end---author:wangshuai ---date:2026-04-15  for：Brave Search配置迁移到AiRagConfigBean，仅在联网搜索开启时注入工具-----------
-        if(CollectionUtils.isEmpty(aiChatParams.getKnowIds())){
-            aiChatParams.setKnowIds(chatConversation.getApp().getKnowIds());
-        } else {
-            aiChatParams.getKnowIds().addAll(chatConversation.getApp().getKnowIds());
-        }
-        aiChatParams.setMaxMsgNumber(oConvertUtils.getInt(chatConversation.getApp().getMsgNum(), 5));
-        aiChatParams.setCurrentHttpRequest(httpRequest);
+        prepareDefaultChatParams(chatConversation, aiChatParams, httpRequest);
         // for [QQYUN-9234] MCP服务连接关闭 - 保存参数引用用于在回调中关闭MCP连接
         final AIChatParams finalAiChatParams = aiChatParams;
         TokenStream chatStream;
@@ -1603,6 +1701,44 @@ public class AiragChatServiceImpl implements IAiragChatService {
             throw new JeecgBootBizTipException("调用大模型接口失败:" + e.getMessage());
         }
 
+        startChatStream(requestId, chatConversation, topicId, messages, sessionType, generatedImageGenerator, httpRequest, finalAiChatParams, chatStream);
+    }
+
+    private void prepareDefaultChatParams(ChatConversation chatConversation, AIChatParams aiChatParams, HttpServletRequest httpRequest) {
+        // 如果是默认app,加载系统默认工具
+        if(chatConversation.getApp().getId().equals(AiAppConsts.DEFAULT_APP_ID)){
+            // Security fix: 仅已登录用户可加载敏感业务工具(add_user,grant_user_roles等),匿名用户仍可正常使用AI聊天
+            String currentUser = getUsername(httpRequest);
+            if (oConvertUtils.isNotEmpty(currentUser)) {
+                aiChatParams.setTools(jeecgToolsProvider.getDefaultTools());
+            }
+        }
+        //update-begin---author:wangshuai ---date:2026-04-15  for：Brave Search配置迁移到AiRagConfigBean，仅在联网搜索开启时注入工具-----------
+        // Brave Search 联网检索工具：前端 enableSearch=true 且 apiKey 已配置时才注入
+        if (Boolean.TRUE.equals(aiChatParams.getEnableSearch())) {
+            Map<ToolSpecification, ToolExecutor> braveTools = BraveSearchToolBuilder.buildTools(aiRagConfigBean.getBraveSearch());
+            if (!braveTools.isEmpty()) {
+                Map<ToolSpecification, ToolExecutor> existing = aiChatParams.getTools();
+                if (existing == null) {
+                    existing = new HashMap<>();
+                }
+                existing.putAll(braveTools);
+                aiChatParams.setTools(existing);
+            }
+        }
+        //update-end---author:wangshuai ---date:2026-04-15  for：Brave Search配置迁移到AiRagConfigBean，仅在联网搜索开启时注入工具-----------
+        if(CollectionUtils.isEmpty(aiChatParams.getKnowIds())){
+            aiChatParams.setKnowIds(chatConversation.getApp().getKnowIds());
+        } else {
+            aiChatParams.getKnowIds().addAll(chatConversation.getApp().getKnowIds());
+        }
+        aiChatParams.setMaxMsgNumber(oConvertUtils.getInt(chatConversation.getApp().getMsgNum(), 5));
+        aiChatParams.setCurrentHttpRequest(httpRequest);
+    }
+
+    private void startChatStream(String requestId, ChatConversation chatConversation, String topicId,
+                                 List<ChatMessage> messages, String sessionType, Function<String, List<String>> generatedImageGenerator,
+                                 HttpServletRequest httpRequest, AIChatParams finalAiChatParams, TokenStream chatStream) {
         // 发送消息给前端
         BiConsumer<String, String> send2Client = (resMessage, eventType) -> {
             eventType = oConvertUtils.isNotEmpty(eventType) ? eventType : EventData.EVENT_MESSAGE;
@@ -1646,6 +1782,7 @@ public class AiragChatServiceImpl implements IAiragChatService {
         boolean deferTextResponse = generatedImageGenerator != null;
         // ai聊天响应逻辑
         chatStream.onPartialResponse((String resMessage) -> {
+            if (historyRecorder != null) historyRecorder.append(requestId, resMessage);
             //update-begin---author:wangshuai---date:2025-11-07---for:[issues/8506]/[issues/8260]/[issues/8166]新增推理模型的支持---
             if(isThinking.get()){
                 //思考过程结束
@@ -1739,6 +1876,7 @@ public class AiragChatServiceImpl implements IAiragChatService {
             // sse
             SseEmitter emitter = AiragLocalCache.get(AiragConsts.CACHE_TYPE_SSE, requestId);
             if (null == emitter) {
+                finishArchive(requestId, FinishReason.STOP.equals(finishReason) || finishReason == null ? "SUCCESS" : "FAILED", respText, null);
                 log.warn("[AI应用]接收LLM返回会话已关闭");
                 return;
             }
@@ -1757,9 +1895,11 @@ public class AiragChatServiceImpl implements IAiragChatService {
                 // 保存会话
                 //update-begin---author:wangshuai---date:2025-12-10---for:【QQYUN-14127】【AI】AI应用门户---
                 saveChatConversation(chatConversation, false, httpRequest, sessionType);
+                finishArchive(requestId, "SUCCESS", aiMessage.text(), null);
                 //update-end---author:wangshuai---date:2025-12-10---for:【QQYUN-14127】【AI】AI应用门户---
                 closeSSE(emitter, eventData);
             } else if (FinishReason.LENGTH.equals(finishReason)) {
+                finishArchive(requestId, "FAILED", respText, null);
                 // 上下文长度超过限制
                 log.error("调用模型异常:上下文长度超过限制:{}", responseMessage.tokenUsage());
                 EventData eventData = new EventData(requestId, null, EventData.EVENT_MESSAGE, chatConversation.getId(), topicId);
@@ -1768,6 +1908,7 @@ public class AiragChatServiceImpl implements IAiragChatService {
                 eventData = new EventData(requestId, null, EventData.EVENT_MESSAGE_END, chatConversation.getId(), topicId);
                 closeSSE(emitter, eventData);
             } else {
+                finishArchive(requestId, "FAILED", respText, null);
                 // 异常结束
                 log.error("调用模型异常:" + respText);
                 if (respText.contains("insufficient Balance")) {
@@ -1778,6 +1919,7 @@ public class AiragChatServiceImpl implements IAiragChatService {
                 closeSSE(emitter, eventData);
             }
         }).onError((Throwable error) -> {
+            finishArchive(requestId, ChatHistoryRecorder.failureStatus(error), null, error);
             // 打印流程耗时日志
             printChatDuration(requestId, "LLM输出消息异常");
             AiragLocalCache.remove(AiragConsts.CACHE_TYPE_SSE_SEND_TIME, requestId);
@@ -2033,7 +2175,7 @@ public class AiragChatServiceImpl implements IAiragChatService {
      * 元数据白名单key：聊天页仅需这些配置（issues/9787）
      */
     private static final Set<String> SHARE_METADATA_KEYS = new HashSet<>(Arrays.asList(
-            AiAppConsts.APP_METADATA_FLOW_INPUTS, "multiSession", "izDraw", "defaultSelect", "drawModelId", "modelInfo"));
+            AiAppConsts.APP_METADATA_FLOW_INPUTS, "multiSession", "izDraw", "defaultSelect", "drawModelId", "modelInfo", "responseMode"));
 
     /**
      * 构建分享视图对象：只保留前端聊天页必需字段（issues/9787）

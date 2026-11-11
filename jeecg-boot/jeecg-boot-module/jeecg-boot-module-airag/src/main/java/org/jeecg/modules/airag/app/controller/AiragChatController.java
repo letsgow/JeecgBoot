@@ -10,10 +10,12 @@ import org.jeecg.common.exception.JeecgBootException;
 import org.jeecg.common.util.CommonUtils;
 import org.jeecg.config.shiro.IgnoreAuth;
 import org.jeecg.modules.airag.app.service.IAiragChatService;
+import org.jeecg.modules.airag.app.history.ChatHistoryRecorder;
 import org.jeecg.modules.airag.app.service.impl.AiragChatRateLimitService;
 import org.jeecg.modules.airag.app.vo.AiDrawGenerateVo;
 import org.jeecg.modules.airag.app.vo.AiWriteGenerateVo;
 import org.jeecg.modules.airag.app.vo.ChatConversation;
+import org.jeecg.modules.airag.app.vo.ChatCompletionResult;
 import org.jeecg.modules.airag.app.vo.ChatSendParams;
 import org.jeecg.modules.airag.common.vo.event.EventData;
 import org.jeecg.modules.airag.common.vo.event.EventFlowData;
@@ -73,12 +75,30 @@ public class AiragChatController {
         }
         //update-begin---author:scott ---date:20260721  for：【issues/9787】匿名访问校验失败按SSE错误协议返回-----------
         try {
+            request.setAttribute(ChatHistoryRecorder.FORMAL_ENTRY, Boolean.TRUE);
             return chatService.send(chatSendParams);
         } catch (JeecgBootException e) {
             log.warn("AI聊天发送接口访问校验失败: {}", e.getMessage());
             return buildErrorEmitter(e.getMessage());
         }
         //update-end---author:scott ---date:20260721  for：【issues/9787】匿名访问校验失败按SSE错误协议返回-----------
+    }
+
+    /** 非流式入口；原 send 接口始终保持 SSE 协议。 */
+    @IgnoreAuth
+    @PostMapping(value = "/completions", produces = "application/json")
+    public Result<ChatCompletionResult> completions(@RequestBody ChatSendParams params, HttpServletRequest request) {
+        try {
+            rateLimitService.checkSendLimit(request);
+        } catch (Exception e) {
+            return Result.error(e.getMessage());
+        }
+        try {
+            request.setAttribute(ChatHistoryRecorder.FORMAL_ENTRY, Boolean.TRUE);
+            return Result.OK(chatService.completions(params));
+        } catch (JeecgBootException e) {
+            return Result.error(e.getMessage());
+        }
     }
 
     /**
@@ -107,8 +127,10 @@ public class AiragChatController {
         }
         ChatSendParams chatSendParams = new ChatSendParams(content, conversationId, topicId, appId);
         chatSendParams.setShareToken(shareToken);
+        chatSendParams.setSaveHistory("1".equals(request.getParameter("saveHistory")) ? 1 : null);
         //update-begin---author:scott ---date:20260721  for：【issues/9787】兼容GET发送接口的匿名访问校验错误协议-----------
         try {
+            request.setAttribute(ChatHistoryRecorder.FORMAL_ENTRY, Boolean.TRUE);
             return chatService.send(chatSendParams);
         } catch (JeecgBootException e) {
             log.warn("AI聊天GET发送接口访问校验失败: {}", e.getMessage());

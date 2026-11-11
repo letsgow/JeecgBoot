@@ -417,6 +417,15 @@
                   <div class="prologue-chunk">
                     <div style="margin-left: 2px">个性化设置</div>
                     <a-row>
+                      <a-form-item :labelCol="labelCol" :wrapperCol="wrapperCol" label="返回方式" style="margin-top: 10px">
+                        <a-radio-group v-model:value="responseMode" :disabled="isRelease">
+                          <a-radio value="streaming">流式逐段显示</a-radio>
+                          <a-radio value="blocking">非流式完整返回</a-radio>
+                        </a-radio-group>
+                        <div style="color: #8f959e; margin-top: 4px">非流式需等待生成完成后，一次显示完整回复。</div>
+                      </a-form-item>
+                    </a-row>
+                    <a-row>
                       <a-form-item :labelCol="labelCol" :wrapperCol="wrapperCol" v-bind="validateInfos.multiSession">
                         <div style="display: flex;margin-top: 10px">
                           <div style="margin-left: 2px">多会话模式：</div>
@@ -544,6 +553,7 @@
   import { useMessage } from "@/hooks/web/useMessage";
   import defaultFlowImg from "@/assets/images/ai/aiflow.png";
   import AiUserVariablesModal from "./AiUserVariablesModal.vue";
+  import { getChatResponseMode, readAppMetadata } from '../chat/chatCompletion';
   
   export default {
     name: 'AiAppSettingModal',
@@ -596,6 +606,7 @@
         izOpenMemory: 1,
         memoryPrompt: '',
         drawModelId: '',
+        metadata: JSON.stringify({ responseMode: 'streaming' }),
       });
 
       //表单验证
@@ -628,7 +639,14 @@
       //应用id
       const appId = ref<any>('');
       //参数配置
-      const metadata = ref<any>({});
+      const metadata = ref<any>({ responseMode: 'streaming' });
+      const responseMode = computed({
+        get: () => getChatResponseMode(metadata.value),
+        set: (value) => {
+          metadata.value.responseMode = value;
+          formState.metadata = JSON.stringify(metadata.value);
+        },
+      });
       const presetQuestion = ref<string>('');
       //预设问题集合
       const presetQuestionList = ref<any>([{ key:1, sort: 1, descr: '' }]);
@@ -683,6 +701,7 @@
               resetFields();
               //赋值
               Object.assign(formState, res.result);
+              initMetadata(res.result.metadata);
               formState.prompt = cloneDeep(AiAppJson.prompt);
               formState.prologue = cloneDeep(AiAppJson.prologue);
               formState.presetQuestion = JSON.stringify(cloneDeep(AiAppJson.presetQuestion));
@@ -719,6 +738,7 @@
           if(flowIds.value){
             formState.flowId = flowIds.value;
           }
+          formState.metadata = JSON.stringify(metadata.value);
           await saveApp(formState);
           emit('success')
         } finally {
@@ -1221,6 +1241,7 @@
        * 清除参数
        */
       function clearParam() {
+        initMetadata();
         knowledgeIds.value = '';
         knowledgeDataList.value = [];
         memoryData.value = null;
@@ -1238,10 +1259,16 @@
         quickCommand.value = '';
         multiSessionChecked.value = true;
         izDrawChecked.value = false;
+        showToolProcessChecked.value = true;
         variablesList.value = [];
         izOpenMemoryChecked.value = false;
         memoryLoading.value = false;
         memoryActiveKey.value = [];
+      }
+
+      function initMetadata(value?: unknown) {
+        metadata.value = { ...readAppMetadata(value), responseMode: getChatResponseMode(value) };
+        formState.metadata = JSON.stringify(metadata.value);
       }
 
       /**
@@ -1255,8 +1282,8 @@
           prologue.value = data.prologue ? data.prologue : '';
         }
         data.msgNum = data.msgNum ? data.msgNum : 10;
+        initMetadata(data.metadata);
         if(data.metadata){
-          metadata.value = JSON.parse(data.metadata);
           if(metadata.value?.multiSession){
             multiSessionChecked.value = metadata.value.multiSession === '1';
           }else{
@@ -1310,6 +1337,7 @@
         }
         //赋值
         Object.assign(formState, data);
+        formState.metadata = JSON.stringify(metadata.value);
         //根据知识库id查询知识库内容
         if (data.type === 'chatSimple' && data.knowledgeIds) {
           getKnowledgeDataList(data.knowledgeIds);
@@ -1773,6 +1801,7 @@
         quickCommand,
         getFlowImage,
         metadata,
+        responseMode,
         multiSessionChecked,
         handleMultiSessionChange,
         pluginIds,

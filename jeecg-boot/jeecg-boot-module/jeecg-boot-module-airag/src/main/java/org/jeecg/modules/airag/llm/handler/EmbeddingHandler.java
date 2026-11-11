@@ -10,6 +10,8 @@ import dev.langchain4j.data.embedding.Embedding;
 import dev.langchain4j.data.segment.TextSegment;
 import dev.langchain4j.model.embedding.EmbeddingModel;
 import dev.langchain4j.rag.content.retriever.ContentRetriever;
+import dev.langchain4j.rag.content.Content;
+import dev.langchain4j.rag.content.ContentMetadata;
 import dev.langchain4j.rag.content.retriever.EmbeddingStoreContentRetriever;
 import dev.langchain4j.rag.query.router.DefaultQueryRouter;
 import dev.langchain4j.rag.query.router.QueryRouter;
@@ -34,6 +36,7 @@ import org.jeecg.config.AiChatConfig;
 import org.jeecg.common.system.util.JwtUtil;
 import org.jeecg.common.util.*;
 import org.jeecg.modules.airag.common.handler.IEmbeddingHandler;
+import org.jeecg.modules.airag.app.history.ChatHistoryRecorder;
 import org.jeecg.modules.airag.common.vo.knowledge.KnowledgeSearchResult;
 import org.jeecg.modules.airag.llm.config.EmbedStoreConfigBean;
 import org.jeecg.modules.airag.llm.config.KnowConfigBean;
@@ -60,6 +63,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import java.util.function.Function;
 
 import static dev.langchain4j.store.embedding.filter.MetadataFilterBuilder.metadataKey;
 import static org.jeecg.modules.airag.llm.consts.LLMConsts.KNOWLEDGE_DOC_TYPE_FILE;
@@ -479,55 +483,59 @@ public class EmbeddingHandler implements IEmbeddingHandler {
 
         AiModelOptions modelOp = buildModelOptions(model);
         EmbeddingModel embeddingModel = AiModelFactory.createEmbeddingModel(modelOp);
-        Embedding queryEmbedding = embeddingModel.embed(queryText).content();
 
         topNumber = oConvertUtils.getInteger(topNumber, modelOp.getTopNumber());
         similarity = oConvertUtils.getDou(similarity, modelOp.getSimilarity());
-        
-        //update-begin---author:wangshuai---date:2025-12-26---for:【QQYUN-14265】【AI】支持记忆---
-        Filter filter = metadataKey(EMBED_STORE_METADATA_KNOWLEDGEID).isEqualTo(knowId);
-
-        // 记忆库的时候需要根据用户隔离
-        if (LLMConsts.KNOWLEDGE_TYPE_MEMORY.equalsIgnoreCase(knowledge.getType())) {
-            try {
-                HttpServletRequest request = SpringContextUtils.getHttpServletRequest();
-                String token = TokenUtils.getTokenByRequest(request);
-                String username = JwtUtil.getUsername(token);
-                if (oConvertUtils.isNotEmpty(username)) {
-                    filter = new And(filter, metadataKey(EMBED_STORE_METADATA_USER_NAME).isEqualTo(username));
+        var collector = ChatHistoryRecorder.current();
+        var trace = collector == null ? null : collector.start(UUID.randomUUID().toString(), knowledge, model.getId(), queryText, topNumber, similarity);
+        try {
+            Embedding queryEmbedding = embeddingModel.embed(queryText).content();
+            Filter filter = metadataKey(EMBED_STORE_METADATA_KNOWLEDGEID).isEqualTo(knowId);
+            // 记忆库仍按原逻辑使用用户过滤器，不因归档改变召回范围。
+            if (LLMConsts.KNOWLEDGE_TYPE_MEMORY.equalsIgnoreCase(knowledge.getType())) {
+                try {
+                    HttpServletRequest request = SpringContextUtils.getHttpServletRequest();
+                    String token = TokenUtils.getTokenByRequest(request);
+                    String username = JwtUtil.getUsername(token);
+                    if (oConvertUtils.isNotEmpty(username)) {
+                        filter = new And(filter, metadataKey(EMBED_STORE_METADATA_USER_NAME).isEqualTo(username));
+                    }
+                } catch (Exception e) {
+                    log.info("构建过滤器异常,{}", e.getMessage());
                 }
-            } catch (Exception e) {
-                // ignore
-                log.info("构建过滤器异常,{}",e.getMessage());
             }
+            EmbeddingSearchRequest embeddingSearchRequest = EmbeddingSearchRequest.builder()
+                    .queryEmbedding(queryEmbedding).maxResults(topNumber).minScore(similarity).filter(filter).build();
+            EmbeddingStore<TextSegment> embeddingStore = getEmbedStore(model);
+            List<EmbeddingMatch<TextSegment>> relevant = embeddingStore.search(embeddingSearchRequest).matches();
+            if (collector != null) {
+                try {
+                    collector.success(trace, relevant.stream().map(match -> {
+                        Map<ContentMetadata, Object> metadata = new EnumMap<>(ContentMetadata.class);
+                        metadata.put(ContentMetadata.SCORE, match.score());
+                        metadata.put(ContentMetadata.EMBEDDING_ID, match.embeddingId());
+                        return Content.from(match.embedded(), metadata);
+                    }).toList());
+                } catch (RuntimeException captureError) { collector.incomplete(); }
+            }
+            List<Map<String, Object>> result = new ArrayList<>();
+            if (oConvertUtils.isObjectNotEmpty(relevant)) {
+                result = relevant.stream().map(matchRes -> {
+                    Map<String, Object> data = new HashMap<>();
+                    data.put("score", matchRes.score());
+                    data.put("content", matchRes.embedded().text());
+                    Metadata metadata = matchRes.embedded().metadata();
+                    data.put("chunk", metadata.getInteger("index"));
+                    data.put(EMBED_STORE_METADATA_DOCNAME, metadata.getString(EMBED_STORE_METADATA_DOCNAME));
+                    data.put(EMBED_STORE_CREATE_TIME, metadata.getString(EMBED_STORE_CREATE_TIME));
+                    return data;
+                }).collect(Collectors.toList());
+            }
+            return result;
+        } catch (RuntimeException error) {
+            if (collector != null) collector.failure(trace, error);
+            throw error;
         }
-        //update-end---author:wangshuai---date:2025-12-26---for:【QQYUN-14265】【AI】支持记忆---
-        
-        EmbeddingSearchRequest embeddingSearchRequest = EmbeddingSearchRequest.builder()
-                .queryEmbedding(queryEmbedding)
-                .maxResults(topNumber)
-                .minScore(similarity)
-                .filter(filter)
-                .build();
-
-        EmbeddingStore<TextSegment> embeddingStore = getEmbedStore(model);
-        List<EmbeddingMatch<TextSegment>> relevant = embeddingStore.search(embeddingSearchRequest).matches();
-        List<Map<String, Object>> result = new ArrayList<>();
-        if (oConvertUtils.isObjectNotEmpty(relevant)) {
-            result = relevant.stream().map(matchRes -> {
-                Map<String, Object> data = new HashMap<>();
-                data.put("score", matchRes.score());
-                data.put("content", matchRes.embedded().text());
-                Metadata metadata = matchRes.embedded().metadata();
-                data.put("chunk", metadata.getInteger("index"));
-                data.put(EMBED_STORE_METADATA_DOCNAME, metadata.getString(EMBED_STORE_METADATA_DOCNAME));
-                //查询返回的时候增加创建时间，用于排序
-                String ct = metadata.getString(EMBED_STORE_CREATE_TIME);
-                data.put(EMBED_STORE_CREATE_TIME, ct);
-                return data;
-            }).collect(Collectors.toList());
-        }
-        return result;
     }
 
     /**
@@ -544,6 +552,8 @@ public class EmbeddingHandler implements IEmbeddingHandler {
     public QueryRouter getQueryRouter(List<String> knowIds, Integer topNumber, Double similarity) {
         AssertUtils.assertNotEmpty("请选择知识库", knowIds);
         List<ContentRetriever> retrievers = Lists.newArrayList();
+        var collector = ChatHistoryRecorder.current();
+        List<Function<String, ContentRetriever>> monitored = new ArrayList<>();
         for (String knowId : knowIds) {
             if (oConvertUtils.isEmpty(knowId)) {
                 continue;
@@ -585,10 +595,21 @@ public class EmbeddingHandler implements IEmbeddingHandler {
                     .filter(filter)
                     .build();
             retrievers.add(contentRetriever);
+            if (collector != null) {
+                int effectiveTopK = topNumber;
+                double effectiveMinScore = similarity;
+                monitored.add(key -> collector.monitor(contentRetriever, key, knowledge, model.getId(), effectiveTopK, effectiveMinScore));
+            }
         }
         if (retrievers.isEmpty()) {
             return null;
         } else {
+            if (collector != null) {
+                return query -> {
+                    String key = UUID.randomUUID().toString();
+                    return monitored.stream().map(factory -> factory.apply(key)).toList();
+                };
+            }
             return new DefaultQueryRouter(retrievers);
         }
     }

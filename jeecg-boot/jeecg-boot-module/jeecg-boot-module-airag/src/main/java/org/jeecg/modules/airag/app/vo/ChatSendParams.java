@@ -107,4 +107,13 @@ public class ChatSendParams {
      */
     private Boolean izSaveSession;
 
+    /** 仅 JSON 整数 1 请求数据库归档；与原生会话缓存开关独立。 */
+    private Object saveHistory;
+
+    public boolean requestsHistoryArchive() {
+        return (saveHistory instanceof Integer || saveHistory instanceof Long
+                || saveHistory instanceof java.math.BigInteger)
+                && "1".equals(saveHistory.toString());
+    }
+
 }

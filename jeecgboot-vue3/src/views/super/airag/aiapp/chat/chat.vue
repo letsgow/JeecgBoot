@@ -248,7 +248,15 @@
                   </a-tooltip>
                 </div>
                 <div class="right-actions">
-                <a-button v-if="loading" type="primary" danger @click="handleStopChat" class="stopBtn">
+                <a-button
+                  v-if="loading"
+                  type="primary"
+                  danger
+                  @click="handleStopChat"
+                  class="stopBtn"
+                  :title="blockingLoading ? '取消等待（服务端任务可能仍在执行）' : '停止响应'"
+                  :aria-label="blockingLoading ? '取消等待' : '停止响应'"
+                >
                   <svg
                       t="1706148514627"
                       class="icon"
@@ -325,6 +333,7 @@
   import { useGlobSetting } from "@/hooks/setting";
   import { Icon } from '/@/components/Icon';
   import { getChatErrorMessage } from './chatError';
+  import { getChatResponseMode, requestChatCompletion } from './chatCompletion';
 
   message.config({
     prefixCls: 'ai-chat-message',
@@ -342,6 +351,9 @@
   const chatData = ref<any>([]);
   //应用数据
   const appData = ref<any>({});
+  const responseMode = computed(() => getChatResponseMode(appData.value?.metadata));
+  const blockingLoading = ref(false);
+  let blockingRequest: { controller: AbortController; chat: Record<string, any> } | null = null;
   const usingContext = ref<any>(true);
   const uuid = ref<string>(props.uuid);
   const topicId = ref<string>('');
@@ -473,7 +485,7 @@
 
     addChat(uuid.value, {
       dateTime: new Date().toLocaleString(),
-      content: '思考中...',
+      content: responseMode.value === 'blocking' ? '等待完整回复...' : '思考中...',
       loading: true,
       inversion: 'ai',
       error: false,
@@ -486,10 +498,14 @@
     scrollToBottom();
 
     //发送消息
-    sendMessage(userMessage,options);
+    sendMessage(userMessage, options, chatData.value[chatData.value.length - 1]);
   }
 
   onUnmounted(() => {
+    if (blockingRequest) {
+      cancelBlockingRequest();
+      return;
+    }
     updateChatSome(uuid.value, chatData.value.length - 1, { loading: false });
   });
 
@@ -552,6 +568,7 @@
    * @param id
    */
   function handleDelSession (){
+    cancelBlockingRequest();
     try {
       //update-begin---author:wangshuai---date:2025-12-12---for:【QQYUN-14127】【AI】AI应用门户---
       let url = '/airag/chat/messages/clear/' + uuid.value;
@@ -592,6 +609,10 @@
    * 停止消息
    */
   function handleStopChat() {
+    if (blockingRequest) {
+      cancelBlockingRequest();
+      return;
+    }
     //update-begin---author:wangshuai---date:2025-06-03---for:【issues/8338】AI应用聊天回复stop无效，仍会继续输出回复---
     const currentRequestId = requestId.value
     if(currentRequestId){
@@ -615,7 +636,8 @@
    * @param message
    * @param options
    */
-  async function sendMessage(message, options) {
+  async function sendMessage(message, options, responseChat) {
+    const mode = responseMode.value;
     let param = {};
     if (!props.type && props.type != 'view') {
       param = {
@@ -624,7 +646,7 @@
         files: fileUrlList.value ? fileUrlList.value : [],
         topicId: topicId.value,
         app: appData.value,
-        responseMode: 'streaming',
+        responseMode: mode,
         // 添加对话设置参数（调试模式也需要）
         flowInputs: props.conversationSettings || {},
         // 添加网络搜索参数
@@ -645,7 +667,7 @@
         files: fileUrlList.value ? fileUrlList.value : [],
         appId: appData.value.id,
         shareToken: appData.value.shareToken,
-        responseMode: 'streaming',
+        responseMode: mode,
         conversationId: uuid.value === "1002"?'':uuid.value,
         // 添加对话设置参数
         flowInputs: props.conversationSettings || {},
@@ -673,6 +695,10 @@
     fileList.value = [];
     knowList.value = [];
     options.message = message;
+    if (mode === 'blocking') {
+      await sendBlockingMessage(param, responseChat);
+      return;
+    }
     const readableStream = await defHttp.post(
       {
         url: props.url,
@@ -702,6 +728,76 @@
       return;
     }
     await renderChatByResult(readableStream,options);
+  }
+
+  function cancelBlockingRequest() {
+    const request = blockingRequest;
+    if (!request) return;
+    blockingRequest = null;
+    request.controller.abort();
+    Object.assign(request.chat, {
+      content: '',
+      loading: false,
+      error: true,
+      errorMsg: '已取消等待，服务端任务可能仍在执行。',
+    });
+    blockingLoading.value = false;
+    loading.value = false;
+  }
+
+  async function sendBlockingMessage(param, responseChat) {
+    const request = { controller: new AbortController(), chat: responseChat };
+    blockingRequest = request;
+    blockingLoading.value = true;
+    requestId.value = '';
+    currentToolTag.value = '';
+    try {
+      const result = await requestChatCompletion(
+        (signal) => defHttp.post(
+          {
+            url: props.url === '/airag/app/debug' ? '/airag/app/debug/completions' : '/airag/chat/completions',
+            params: param,
+            adapter: 'fetch',
+            responseType: 'json',
+            signal,
+            timeout: 60 * 60 * 1000,
+          },
+          { isTransformResponse: false, errorMessageMode: 'none', successMessageMode: 'none' }
+        ),
+        request.controller.signal
+      );
+      if (!result || blockingRequest !== request) return;
+      Object.assign(responseChat, {
+        content: result.content,
+        loading: false,
+        error: false,
+        errorMsg: '',
+        requestId: result.requestId,
+        topicId: result.topicId,
+        conversationId: result.conversationId,
+        conversationOptions: { conversationId: result.conversationId, parentMessageId: result.topicId },
+      });
+      uuid.value = result.conversationId;
+      topicId.value = result.topicId;
+      await scrollToBottom();
+    } catch (error: any) {
+      if (blockingRequest !== request || request.controller.signal.aborted) return;
+      const timeout = error?.code === 'ETIMEDOUT' || error?.code === 'ECONNABORTED';
+      Object.assign(responseChat, {
+        content: '',
+        loading: false,
+        error: true,
+        errorMsg: timeout ? '请求超时，请稍后重试！' : error?.response?.data?.message || error?.message || '请求失败，请稍后重试！',
+        conversationOptions: null,
+      });
+      await scrollToBottom();
+    } finally {
+      if (blockingRequest === request) {
+        blockingRequest = null;
+        blockingLoading.value = false;
+        loading.value = false;
+      }
+    }
   }
   // 是否使用上下文
   const handleUsingContext = () => {
@@ -1165,6 +1261,7 @@
    * ai重连
    */
   async function aiReConnection() {
+    if (responseMode.value === 'blocking') return;
     //查询requestId
     let chat = localStorage.getItem("chat_requestId_" + uuid.value);
     if(chat) {
@@ -1258,6 +1355,15 @@
     },
     { deep: true, immediate: true }
   );
+
+  watch(() => props.formState?.id, () => cancelBlockingRequest());
+  watch(() => props.uuid, (value) => {
+    cancelBlockingRequest();
+    if (responseMode.value === 'blocking') {
+      uuid.value = value;
+      topicId.value = '';
+    }
+  });
 
   // 编辑对话设置
   function handleEditSettings() {
@@ -1381,6 +1487,7 @@
   watch(
     () => props.historyData,
     (val) => {
+      cancelBlockingRequest();
       try {
         //update-begin---author:wangshuai---date:2025-03-06---for:【QQYUN-11384】浏览器打开应用开场白丢了---
         if (val && val.length > 0) {
