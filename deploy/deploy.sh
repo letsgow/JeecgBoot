@@ -58,7 +58,7 @@ HEALTH_CHECK_URL="${HEALTH_CHECK_URL:-http://127.0.0.1:${SERVER_PORT}${CONTEXT_P
 # 注意 -Xmx 只限制 Java 堆：进程 RSS 还会多出 metaspace / code cache / 堆外内存 / 线程栈，
 # 这套依赖（JimuReport + JimuBI + langchain4j + Tika）大约再加 400MB。
 # 启动阶段 OOM 或健康检查超时，就把 -Xmx 提到 768m；临时调整可在流水线里 export JVM_OPTS 覆盖。
-JVM_OPTS="${JVM_OPTS:--Xms192m -Xmx512m -Xss512k -XX:MaxMetaspaceSize=320m -XX:MaxDirectMemorySize=96m -XX:CICompilerCount=2 -XX:TieredStopAtLevel=1 -XX:+UseSerialGC -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=${LOG_DIR} -Dfile.encoding=UTF-8 -Duser.timezone=Asia/Shanghai}"
+JVM_OPTS="${JVM_OPTS:--Xms512m -Xmx1524m -Xss512k -XX:MaxMetaspaceSize=320m -XX:MaxDirectMemorySize=96m -XX:CICompilerCount=2 -XX:TieredStopAtLevel=1 -XX:+UseSerialGC -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=${LOG_DIR} -Dfile.encoding=UTF-8 -Duser.timezone=Asia/Shanghai}"
 
 HEALTH_CHECK_TIMEOUT="${HEALTH_CHECK_TIMEOUT:-300}"
 HEALTH_CHECK_INTERVAL="${HEALTH_CHECK_INTERVAL:-5}"
