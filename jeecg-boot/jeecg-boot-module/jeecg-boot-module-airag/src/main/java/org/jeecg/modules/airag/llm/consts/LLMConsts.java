@@ -2,6 +2,7 @@ package org.jeecg.modules.airag.llm.consts;
 
 import java.util.Arrays;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
 
@@ -131,7 +132,11 @@ public class LLMConsts {
     public static final Set<String> DEEPSEEK_THINKING_MODELS = new HashSet<>(Arrays.asList(
             "deepseek-reasoner",
             "deepseek-v4-flash",
-            "deepseek-v4-pro"
+            "deepseek-v4-pro",
+            //update-begin---author:scott ---date:20261112  for：百炼的 deepseek-v4.1 系列同样默认开启思考并返回 reasoning_content-----------
+            "deepseek-v4.1-flash",
+            "deepseek-v4.1-pro"
+            //update-end---author:scott ---date:20261112  for：百炼的 deepseek-v4.1 系列同样默认开启思考并返回 reasoning_content-----------
     ));
 
     /**
@@ -153,9 +158,57 @@ public class LLMConsts {
         // 兼容带版本后缀或厂商前缀的变体
         return name.contains("reasoner")
                 || name.contains("v4-flash")
-                || name.contains("v4-pro");
+                || name.contains("v4-pro")
+                //update-begin---author:scott ---date:20261112  for：兼容 deepseek-v4.1-flash 等带小数点的版本号-----------
+                || name.contains("v4.1-flash")
+                || name.contains("v4.1-pro");
+                //update-end---author:scott ---date:20261112  for：兼容 deepseek-v4.1-flash 等带小数点的版本号-----------
     }
     //update-end---author:scott ---date:20260429  for：[issues/9585]DeepSeek大模型切换为新发布deepseek-v4-flash，流程中调用出现异常------------
+
+    /**
+     * 判断额外参数里是否显式关闭了深度思考。
+     * 兼容两种写法：Qwen 系的 enable_thinking=false，DeepSeek 系的 thinking={"type":"disabled"}；
+     * 未配置时按模型服务端默认值处理（混合思考模式默认可能是开启的）。
+     *
+     * @param extraParams 模型额外参数
+     * @return true=已显式关闭思考
+     * @author scott
+     * @since 2026-11-12 排查 mianyang 推荐接口耗时
+     */
+    public static boolean isThinkingExplicitlyDisabled(Map<String, Object> extraParams) {
+        if (extraParams == null || extraParams.isEmpty()) {
+            return false;
+        }
+        // 写法一：Qwen 系使用 enable_thinking=false
+        if (isFalseValue(extraParams.get("enable_thinking"))) {
+            return true;
+        }
+        // 写法二：DeepSeek 系使用 thinking={"type":"disabled"}
+        Object thinking = extraParams.get("thinking");
+        if (thinking instanceof Map<?, ?> thinkingConfig) {
+            Object type = thinkingConfig.get("type");
+            return type != null && "disabled".equalsIgnoreCase(type.toString().trim());
+        }
+        return thinking != null && "disabled".equalsIgnoreCase(thinking.toString().trim());
+    }
+
+    /**
+     * 判断参数值是否等价于布尔假(兼容 Boolean、字符串 "false"、数字 0 三种写法)。
+     *
+     * @param value 参数值
+     * @return true=表示关闭
+     */
+    private static boolean isFalseValue(Object value) {
+        if (value instanceof Boolean) {
+            return !((Boolean) value);
+        }
+        if (value == null) {
+            return false;
+        }
+        String text = value.toString().trim();
+        return "false".equalsIgnoreCase(text) || "0".equals(text);
+    }
 
     //update-begin---author:wangshuai ---date:2026-06-29  for：【issues/9727】不支持Tool Calling的模型（如deepseek-r1系列）发送工具调用时报错-----------
     /**

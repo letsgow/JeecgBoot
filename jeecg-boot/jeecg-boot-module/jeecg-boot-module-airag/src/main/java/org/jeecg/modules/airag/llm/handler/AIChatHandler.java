@@ -119,8 +119,10 @@ public class AIChatHandler implements IAIChatHandler {
      */
     public String completions(AiragModel airagModel, List<ChatMessage> messages, AIChatParams params) {
         params = mergeParams(airagModel, params);
+
         //update-begin---author:scott ---date:20260429  for：[issues/9585]DeepSeek大模型切换为新发布deepseek-v4-flash，流程中调用出现异常------------
-        messages = injectThinkingPlaceholderIfNeeded(messages, airagModel.getModelName());
+        messages = injectThinkingPlaceholderIfNeeded(messages, airagModel.getModelName(),
+                LLMConsts.isThinkingExplicitlyDisabled(params.getExtraParams()));
         //update-end---author:scott ---date:20260429  for：[issues/9585]DeepSeek大模型切换为新发布deepseek-v4-flash，流程中调用出现异常------------
         String resp = null;
         try {
@@ -209,7 +211,8 @@ public class AIChatHandler implements IAIChatHandler {
     private TokenStream chat(AiragModel airagModel, List<ChatMessage> messages, AIChatParams params) {
         params = mergeParams(airagModel, params);
         //update-begin---author:scott ---date:20260429  for：[issues/9585]DeepSeek大模型切换为新发布deepseek-v4-flash，流程中调用出现异常------------
-        messages = injectThinkingPlaceholderIfNeeded(messages, airagModel.getModelName());
+        messages = injectThinkingPlaceholderIfNeeded(messages, airagModel.getModelName(),
+                LLMConsts.isThinkingExplicitlyDisabled(params.getExtraParams()));
         //update-end---author:scott ---date:20260429  for：[issues/9585]DeepSeek大模型切换为新发布deepseek-v4-flash，流程中调用出现异常------------
         return llmHandler.chat(messages, params);
     }
@@ -227,14 +230,16 @@ public class AIChatHandler implements IAIChatHandler {
      * 临时方案：注入占位字符串让 langchain4j 通过 isNullOrEmpty 校验、把 reasoning_content 字段带上，
      * 后续若 MessageHistory 升级支持持久化 reasoning_content 可去掉该兜底。
      *
-     * @param messages  原始消息列表(可能为 null/空)
-     * @param modelName 目标模型名(用于判定是否需要注入)
+     * @param messages         原始消息列表(可能为 null/空)
+     * @param modelName        目标模型名(用于判定是否需要注入)
+     * @param thinkingDisabled 是否已显式关闭深度思考，关闭时不再注入占位 reasoning_content
      * @return 处理后的新消息列表(若无需处理则原样返回)
      * @author scott
      * @date 2026-04-29
      */
-    private static List<ChatMessage> injectThinkingPlaceholderIfNeeded(List<ChatMessage> messages, String modelName) {
-        if (messages == null || messages.isEmpty()
+    private static List<ChatMessage> injectThinkingPlaceholderIfNeeded(List<ChatMessage> messages, String modelName,
+                                                                      boolean thinkingDisabled) {
+        if (messages == null || messages.isEmpty() || thinkingDisabled
                 || !LLMConsts.isDeepSeekThinkingModel(modelName)) {
             return messages;
         }
@@ -390,9 +395,16 @@ public class AIChatHandler implements IAIChatHandler {
         // "The reasoning_content in the thinking mode must be passed back to the API."
         // 注意：不要对 deepseek-chat 等非推理模型开启，避免无意义的请求字段污染。
         boolean isDsThinking = LLMConsts.isDeepSeekThinkingModel(modelName);
+        // 显式关闭思考(thinking.type=disabled 或 enable_thinking=false)时不强制开启思考捕获与回传
+        boolean thinkingDisabled = LLMConsts.isThinkingExplicitlyDisabled(params.getExtraParams());
         log.info("[AI-CHAT][issues/9585] mergeParams provider={}, modelName={}, isDeepSeekThinkingModel={}, params.returnThinking={}, params.sendThinking={}",
                 airagModel.getProvider(), modelName, isDsThinking, params.getReturnThinking(), params.getSendThinking());
-        if (isDsThinking) {
+        if (thinkingDisabled) {
+            // 显式关闭思考后服务端不会返回 reasoning_content，这里同步关掉解析与回传，避免下游误判
+            params.setReturnThinking(false);
+            params.setSendThinking(false);
+        }
+        if (isDsThinking && !thinkingDisabled) {
             // returnThinking: 把响应中的 reasoning_content 解析到 AiMessage.thinking
             //update-begin---author:wangshuai ---date:2026-05-11  for：[issues/9607]deepseek-v4-flash 联网搜索后模型调用异常-----------
             //新模型中returnThinking必须为true，即深度思考
