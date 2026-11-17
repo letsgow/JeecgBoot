@@ -14,18 +14,21 @@
 两条新路径由独立的 `MianyangChatController` 提供，各自具有独立处理方法，
 不再与原接口共用路径映射。模型调用、知识库、会话处理和限流仍复用现有服务。
 以后可在该控制器接入 mianyang 专用业务逻辑，不影响原 `/airag/chat/send` 和 `/airag/chat/completions`。
-两个 mianyang 入口均复用现有 MySQL 异步归档，不新增专用记录表；需要归档的每次正文请求须传数字 `saveHistory: 1`。
-不传时仍仅按原规则保存 Redis 会话；`izSaveSession: false` 时 Redis 会话和 MySQL 归档均不保存。
+两个 mianyang 入口均复用现有 MySQL 异步归档，不新增专用记录表；正文请求不传 `saveHistory` 时默认按 `1` 归档。
+显式传数字 `0` 可关闭；`izSaveSession: false` 时 Redis 会话和 MySQL 归档均不保存。
 原有接口继续可用。选择新路径不会改变应用自身的提示词或知识库配置。
 
 ### MySQL 归档接入
 
-正文请求加入 `"saveHistory": 1` 即请求归档；字符串 `"1"`、`true`、`1.0` 不启用，开关不在轮次间继承。
+正文请求不传 `"saveHistory"` 时默认按数字 `1` 归档；显式传数字 `0` 可关闭。
+字符串 `"1"`、`true`、`1.0` 等非空值按关闭处理，开关不在轮次间继承。
 推荐问题继续传 `"izSaveSession": false`，不会归档。服务端总开关为 `jeecg.airag.history.enabled`，默认 `true`。
 
 问答保存在业务库 `airag_chat_history`，采集到的知识库检索和分片分别保存在
 `airag_chat_retrieval`、`airag_chat_retrieval_chunk`。部署前确认三张表已建立；建表脚本为后端根目录下
-`db/airag-chat-history-design.sql`（MySQL 8.0+，未接入 Flyway，已有表需先核对结构，不重复执行建表）。
+`jeecg-module-system/jeecg-system-start/src/main/resources/flyway/sql/mysql/V3.9.5_3__airag_chat_history.sql`
+（MySQL 8.0+；Flyway 在 dev/prod 默认关闭、test/docker 开启，关闭时需手工到 `jeecg-boot` 库执行；
+脚本可重复执行且不含 DROP）。
 归档异步处理，接口成功不等于已入库，可按响应 `requestId` 查询 `airag_chat_history.request_id`；
 原有 Redis 多轮上下文和匿名 Session 绑定不变，MySQL 归档不自动恢复或回填会话。
 
@@ -210,7 +213,7 @@ Content-Type: application/json
 | `topicId` | string | 否 | 话题 id。正文多轮对话必须回传 |
 | `shareToken` | string | 匿名必填 | 已发布应用的分享令牌 |
 | `izSaveSession` | boolean | 否 | `false` 表示不落会话，推荐场景建议设 `false` |
-| `saveHistory` | integer | 否 | 仅数字 `1` 请求 MySQL 归档；不传或 `izSaveSession: false` 时不归档 |
+| `saveHistory` | integer | 否 | 不传默认归档；显式数字 `0` 关闭；`izSaveSession: false` 时不归档 |
 | `flowInputs` | object | 否 | 工作流入参，仅流程类应用需要 |
 | `enableSearch` | boolean | 否 | 联网搜索开关 |
 | `enableThink` | boolean | 否 | 深度思考开关 |
@@ -307,7 +310,7 @@ X-Access-Token: {token}
 
 - **不要传 `conversationId` / `topicId`**。推荐调用是无状态的，历史由你在 `content` 里给全，
   传会话 id 会让服务端额外拼接它自己的历史，反而造成内容重复或串味。
-- **建议 `izSaveSession: false`**，避免推荐请求污染会话记录。
+- **请传 `izSaveSession: false`**，否则默认 `saveHistory` 会把推荐请求也归档。
 - `content` 里的【助手本轮回答】必须是正文的**最终完整文本**，不能是截断片段。
   如果正文里有工具执行标记、卡片载荷（`::card::`、`<jeecg-tool-exec>` 等），先清洗再传。
 

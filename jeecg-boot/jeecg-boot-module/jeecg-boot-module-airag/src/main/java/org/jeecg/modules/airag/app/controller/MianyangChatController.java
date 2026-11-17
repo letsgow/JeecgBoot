@@ -43,7 +43,7 @@ public class MianyangChatController {
             return buildErrorEmitter(e.getMessage());
         }
         try {
-            request.setAttribute(ChatHistoryRecorder.FORMAL_ENTRY, Boolean.TRUE);
+            prepareHistoryArchive(params, request);
             return chatService.send(params);
         } catch (JeecgBootException e) {
             log.warn("mianyang聊天发送接口访问校验失败: {}", e.getMessage());
@@ -61,11 +61,19 @@ public class MianyangChatController {
             return Result.error(e.getMessage());
         }
         try {
-            request.setAttribute(ChatHistoryRecorder.FORMAL_ENTRY, Boolean.TRUE);
+            prepareHistoryArchive(params, request);
             return Result.OK(chatService.completions(params));
         } catch (JeecgBootException e) {
             return Result.error(e.getMessage());
         }
+    }
+
+    /** mianyang 默认归档；显式传非 1 的 saveHistory 可关闭，izSaveSession=false 仍不归档。 */
+    private void prepareHistoryArchive(ChatSendParams params, HttpServletRequest request) {
+        if (params.getSaveHistory() == null) {
+            params.setSaveHistory(1);
+        }
+        request.setAttribute(ChatHistoryRecorder.FORMAL_ENTRY, Boolean.TRUE);
     }
 
     private SseEmitter buildErrorEmitter(String message) {

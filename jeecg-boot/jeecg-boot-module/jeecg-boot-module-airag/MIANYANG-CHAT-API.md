@@ -133,7 +133,7 @@
 | `conversationId` | `string` | 否 | 会话 id。首轮不传；后续轮必须与 `topicId` 成对回传 |
 | `topicId` | `string` | 否 | 话题 id。首轮不传；后续轮必须与 `conversationId` 成对回传 |
 | `izSaveSession` | `boolean` | 否 | `false` 表示本轮不写入服务端会话缓存。默认不传即保存 |
-| `saveHistory` | `integer` | 否 | 仅数字 `1` 请求 MySQL 归档；不传不归档，且 `izSaveSession: false` 时不归档 |
+| `saveHistory` | `integer` | 否 | 不传默认按 `1` 归档；显式传数字 `0` 关闭；`izSaveSession: false` 时不归档 |
 | `images` | `string[]` | 否 | 图片地址数组，仅多模态应用需要 |
 | `files` | `string[]` | 否 | 文件地址数组，仅支持文件的应用需要 |
 | `flowInputs` | `object` | 否 | 工作流自定义入参，仅流程类应用需要 |
@@ -149,7 +149,7 @@
 - `conversationId` 与 `topicId` 必须成对回传。只传 `conversationId` 不传 `topicId`，服务端会生成新的 `topicId`，历史上下文不会带上，这是预期行为。
 - 需要「新开一轮对话」时，两个字段都清空。
 - `izSaveSession: false` 的轮次不写会话缓存，因此**该轮之后无法继续多轮上下文**。只在单轮调用场景使用（例如推荐问题）。
-- 请求体中的其他未知字段会被忽略；`responseMode` 对这两个 mianyang 入口没有意义。需要归档的每次正文请求均须传数字 `saveHistory: 1`，不能传字符串 `"1"`、`true` 或 `1.0`，也不会从上一轮自动继承。
+- 请求体中的其他未知字段会被忽略；`responseMode` 对这两个 mianyang 入口没有意义。`saveHistory` 不传时默认按数字 `1` 归档；显式传数字 `0` 关闭。只有数字 `1` 会开启归档，字符串 `"1"`、`true`、`1.0` 等非空值都按关闭处理，开关不会从上一轮继承。
 - 后端可能因为应用配置返回 `请先选择模型`、`应用未返回有效回答，请检查应用配置` 等业务错误，属于配置问题，不是前端参数问题。
 
 最小可用请求体：
@@ -164,14 +164,14 @@
 
 ### 3.1 MySQL 对话归档
 
-`send` 和 `completions` 均支持现有异步归档。需要保存的正文请求在上述请求体中加入 `"saveHistory": 1`；
-推荐问题请求仍使用 `"izSaveSession": false`，不写会话缓存，也不写 MySQL 归档。
+`send` 和 `completions` 均支持现有异步归档。正文请求不传 `saveHistory` 时默认按 `"saveHistory": 1` 归档；
+显式传数字 `0` 可关闭。推荐问题请求仍使用 `"izSaveSession": false`，不写会话缓存，也不写 MySQL 归档。
 
 - 问题、回答、应用、会话标识、请求标识及终态保存在业务库的 `airag_chat_history`。
 - 实际采集到的知识库检索和分片分别写入 `airag_chat_retrieval`、`airag_chat_retrieval_chunk`；未完整观测的检索按现有规则标记，不保证每条问答都有检索记录。
 - 沿用服务端配置 `jeecg.airag.history.enabled`（默认 `true`）。显式 `izSaveSession: false` 或有效会话已关闭保存时，即使传 `saveHistory: 1` 也不归档。
 - 归档通过独立 Redis Stream 队列异步入库，不改变原有 Redis 上下文、分享令牌校验、限流或响应协议；接口返回成功不代表归档已落库。入队或写库异常按现有机制记录告警、重试或进入死信队列。
-- MySQL 8.0+ 部署前需确认上述三张表存在；建表脚本为后端根目录下 `db/airag-chat-history-design.sql`，未接入 Flyway。新库可执行该脚本，已有表先核对结构，不重复建表或清表。
+- MySQL 8.0+ 部署前需确认上述三张表存在；建表脚本为 `jeecg-module-system/jeecg-system-start/src/main/resources/flyway/sql/mysql/V3.9.5_3__airag_chat_history.sql`。Flyway 开关按 profile：dev/prod 默认关闭，test/docker 开启；关闭时需手工到 `jeecg-boot` 库执行。脚本使用 `CREATE TABLE IF NOT EXISTS`，可重复执行，不包含 DROP。
 - 可用响应中的 `requestId` 查询 `airag_chat_history.request_id` 核实归档结果。MySQL 归档不用于自动恢复多轮上下文，也不回填此前的 Redis 历史。
 
 ---
@@ -326,7 +326,7 @@ INIT_REQUEST_ID / FLOW_STARTED -> NODE_STARTED / NODE_FINISHED* -> MESSAGE（一
 - 每一轮都用**上一轮事件里返回的最新** `topicId`，不要一直复用第一轮的。
 - 会话标识与 Session 绑定，跨 Session 传同样的 id 也拿不到历史。
 - 需要清空上下文时，两个字段都置空重新开始。
-- 多轮上下文仍读取服务端 Redis；`saveHistory: 1` 额外写入 MySQL 归档，不替代 Session Cookie。页面刷新后若要恢复会话列表，需要调用平台的其他会话接口（不在本文两个接口范围内）。
+- 多轮上下文仍读取服务端 Redis；正文默认额外写入 MySQL 归档，显式传数字 `0` 可关闭，归档不替代 Session Cookie。页面刷新后若要恢复会话列表，需要调用平台的其他会话接口（不在本文两个接口范围内）。
 
 ### 4.7 停止与续接（可选，不属于本文两个接口）
 
@@ -398,7 +398,7 @@ Content-Type: application/json
 
 1. 换成推荐应用的 `appId` + `shareToken`；
 2. **不要**传 `conversationId` / `topicId`（推荐调用应无状态，历史放在 `content` 里）；
-3. 建议传 `izSaveSession: false`，避免污染会话记录；
+3. 请传 `izSaveSession: false`，否则默认 `saveHistory` 会把推荐请求也归档；
 4. `content` 传入组装好的完整材料，模板如下：
 
 ```text

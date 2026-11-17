@@ -238,6 +238,11 @@ jeecg:
       apiKey: sk-f23b89109c944bec946a6ffe22549a9d
       apiHost: https://dashscope.aliyuncs.com/api/v1/services/
       timeout: 60
+  # AI 对话归档
+  airag:
+    history:
+      # 检索弱命中判定阈值；未配置时 retrieval_status 恒为 UNASSESSED
+      low-score-threshold: 0.65
   # AIRag向量库
   ai-rag:
     # AI流程敏感节点(stdio=命令行节点, sql=SQL节点, code=代码节点/脚本执行,高危存在RCE风险默认禁用)

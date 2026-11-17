@@ -237,11 +237,14 @@ class AiragChatCompletionTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"true,archive", "false,archive", "true,no-opt-in", "false,no-opt-in", "true,no-session", "false,no-session"})
-    void shouldRespectMianyangArchiveOptionsThroughControllerWithoutChangingNativeSession(boolean streaming, String scenario) {
+    @CsvSource({"true,default", "false,default", "true,explicit-on", "false,explicit-on",
+            "true,explicit-off", "false,explicit-off", "true,no-session", "false,no-session"})
+    void shouldRespectMianyangArchiveDefaultsAndOptionsThroughControllerWithoutChangingNativeSession(
+            boolean streaming, String scenario) {
         var request = ((ServletRequestAttributes) RequestContextHolder.getRequestAttributes()).getRequest();
         var controller = new MianyangChatController(service, mock(AiragChatRateLimitService.class));
-        if (!scenario.equals("no-opt-in")) params.setSaveHistory(1);
+        if (scenario.equals("explicit-on")) params.setSaveHistory(1);
+        if (scenario.equals("explicit-off")) params.setSaveHistory(0);
         if (scenario.equals("no-session")) params.setIzSaveSession(false);
         String answer = "绵阳应用完整回答";
         if (streaming) {
@@ -257,7 +260,7 @@ class AiragChatCompletionTest {
             assertTrue(result.isSuccess());
             assertEquals(answer, result.getResult().getContent());
         }
-        if (scenario.equals("archive")) {
+        if (scenario.equals("default") || scenario.equals("explicit-on")) {
             var archived = ArgumentCaptor.forClass(ChatHistoryPayload.class);
             verify(archiveQueue).publish(archived.capture());
             assertEquals(streaming ? "STREAM" : "BLOCKING", archived.getValue().getResponseMode());

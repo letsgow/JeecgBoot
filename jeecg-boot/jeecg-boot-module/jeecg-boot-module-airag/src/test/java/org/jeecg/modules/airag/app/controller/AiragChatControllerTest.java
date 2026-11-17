@@ -81,20 +81,20 @@ class AiragChatControllerTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"1", "0", "2", "true", "null", "\"1\"", "1.0", "[]", "{}"})
-    void shouldAllowMianyangCompletionArchiveOnlyForStrictJsonIntegerOne(String rawValue) throws Exception {
+    void shouldDefaultMianyangCompletionArchiveAndHonorExplicitValues(String rawValue) throws Exception {
         when(chatService.completions(any())).thenReturn(new ChatCompletionResult("r", "c", "t", "回答"));
         var result = mockMvc.perform(post("/airag/chat/mianyang/completions").contentType(MediaType.APPLICATION_JSON)
                         .content("{\"content\":\"问题\",\"saveHistory\":" + rawValue + "}"))
                 .andExpect(jsonPath("$.success").value(true)).andReturn();
         var params = ArgumentCaptor.forClass(ChatSendParams.class);
         verify(chatService).completions(params.capture());
-        assertEquals(rawValue.equals("1"), params.getValue().requestsHistoryArchive());
+        assertEquals(rawValue.equals("1") || rawValue.equals("null"), params.getValue().requestsHistoryArchive());
         assertEquals(Boolean.TRUE, result.getRequest().getAttribute(ChatHistoryRecorder.FORMAL_ENTRY));
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"1", "0", "2", "true", "null", "\"1\"", "1.0", "[]", "{}"})
-    void shouldAllowMianyangStreamArchiveOnlyForStrictJsonIntegerOne(String rawValue) throws Exception {
+    void shouldDefaultMianyangStreamArchiveAndHonorExplicitValues(String rawValue) throws Exception {
         var emitter = new SseEmitter(0L);
         when(chatService.send(any())).thenReturn(emitter);
         var result = mockMvc.perform(post("/airag/chat/mianyang/send").contentType(MediaType.APPLICATION_JSON)
@@ -102,8 +102,32 @@ class AiragChatControllerTest {
                 .andExpect(request().asyncStarted()).andReturn();
         var params = ArgumentCaptor.forClass(ChatSendParams.class);
         verify(chatService).send(params.capture());
-        assertEquals(rawValue.equals("1"), params.getValue().requestsHistoryArchive());
+        assertEquals(rawValue.equals("1") || rawValue.equals("null"), params.getValue().requestsHistoryArchive());
         assertEquals(Boolean.TRUE, result.getRequest().getAttribute(ChatHistoryRecorder.FORMAL_ENTRY));
+        emitter.complete();
+    }
+
+    @Test
+    void shouldArchiveMianyangCompletionByDefaultWhenSaveHistoryIsMissing() throws Exception {
+        when(chatService.completions(any())).thenReturn(new ChatCompletionResult("r", "c", "t", "回答"));
+        mockMvc.perform(post("/airag/chat/mianyang/completions").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"content\":\"问题\"}"))
+                .andExpect(jsonPath("$.success").value(true));
+        var params = ArgumentCaptor.forClass(ChatSendParams.class);
+        verify(chatService).completions(params.capture());
+        assertTrue(params.getValue().requestsHistoryArchive());
+    }
+
+    @Test
+    void shouldArchiveMianyangStreamByDefaultWhenSaveHistoryIsMissing() throws Exception {
+        var emitter = new SseEmitter(0L);
+        when(chatService.send(any())).thenReturn(emitter);
+        mockMvc.perform(post("/airag/chat/mianyang/send").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"content\":\"问题\"}"))
+                .andExpect(request().asyncStarted());
+        var params = ArgumentCaptor.forClass(ChatSendParams.class);
+        verify(chatService).send(params.capture());
+        assertTrue(params.getValue().requestsHistoryArchive());
         emitter.complete();
     }
 
