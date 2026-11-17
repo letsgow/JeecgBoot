@@ -1,7 +1,8 @@
 -- AI 应用对话历史与知识库检索记录：数据库设计草案，供评审。
 -- 目标：MySQL 8.0+；沿用业务库，不新建数据库，不写入向量库。
 -- 本文件未接入 Flyway，不包含 DROP、历史数据回填或实际接口改动。
--- 仅正式聊天入口显式启用时写入；mianyang、应用调试入口不写入。
+-- 正式聊天入口和 mianyang 入口传数字 saveHistory=1 时写入；应用调试入口不写入。
+-- izSaveSession=false 或有效会话已关闭保存时不归档；沿用 jeecg.airag.history.enabled 总开关。
 -- 写入由后台队列消费者异步完成，聊天请求内不直接写这三张表。
 -- 关系：airag_chat_history 1:N airag_chat_retrieval 1:N airag_chat_retrieval_chunk。
 -- ID 由应用生成；关联采用逻辑外键，父子写入及删除的一致性由业务事务保证。

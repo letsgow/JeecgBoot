@@ -12,6 +12,7 @@ import org.jeecg.common.exception.JeecgBootBizTipException;
 import org.jeecg.common.exception.JeecgBootException;
 import org.jeecg.config.AiChatConfig;
 import org.jeecg.modules.airag.app.consts.AiAppConsts;
+import org.jeecg.modules.airag.app.controller.MianyangChatController;
 import org.jeecg.modules.airag.app.history.ChatHistoryPayload;
 import org.jeecg.modules.airag.app.history.ChatHistoryProperties;
 import org.jeecg.modules.airag.app.history.ChatHistoryQueue;
@@ -35,6 +36,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.data.redis.core.BoundValueOperations;
@@ -210,10 +212,10 @@ class AiragChatCompletionTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"success", "failure", "no-opt-in", "no-session", "mianyang"})
+    @ValueSource(strings = {"success", "failure", "no-opt-in", "no-session", "non-formal"})
     void shouldArchiveOnlyExplicitFormalRequestsWithoutChangingNativeSession(String scenario) {
         var request = ((ServletRequestAttributes) RequestContextHolder.getRequestAttributes()).getRequest();
-        if (!scenario.equals("mianyang")) request.setAttribute(ChatHistoryRecorder.FORMAL_ENTRY, true);
+        if (!scenario.equals("non-formal")) request.setAttribute(ChatHistoryRecorder.FORMAL_ENTRY, true);
         if (!scenario.equals("no-opt-in")) params.setSaveHistory(1);
         if (scenario.equals("no-session")) params.setIzSaveSession(false);
         when(ai.completions(eq("model-1"), anyList(), any())).thenAnswer(call -> {
@@ -232,6 +234,48 @@ class AiragChatCompletionTest {
         } else verifyNoInteractions(archiveQueue);
         if (!scenario.equals("no-session") && !scenario.equals("failure")) verify(cache).set(any(ChatConversation.class));
         else verify(cache, never()).set(any());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"true,archive", "false,archive", "true,no-opt-in", "false,no-opt-in", "true,no-session", "false,no-session"})
+    void shouldRespectMianyangArchiveOptionsThroughControllerWithoutChangingNativeSession(boolean streaming, String scenario) {
+        var request = ((ServletRequestAttributes) RequestContextHolder.getRequestAttributes()).getRequest();
+        var controller = new MianyangChatController(service, mock(AiragChatRateLimitService.class));
+        if (!scenario.equals("no-opt-in")) params.setSaveHistory(1);
+        if (scenario.equals("no-session")) params.setIzSaveSession(false);
+        String answer = "绵阳应用完整回答";
+        if (streaming) {
+            TokenStream stream = mock(TokenStream.class, RETURNS_SELF);
+            when(ai.chat(eq("model-1"), anyList(), any())).thenReturn(stream);
+            AtomicReference<Consumer<ChatResponse>> completed = new AtomicReference<>();
+            when(stream.onCompleteResponse(any())).thenAnswer(call -> { completed.set(call.getArgument(0)); return stream; });
+            controller.send(params, request);
+            completed.get().accept(ChatResponse.builder().aiMessage(AiMessage.from(answer)).build());
+        } else {
+            when(ai.completions(eq("model-1"), anyList(), any())).thenReturn(answer);
+            var result = controller.completions(params, request);
+            assertTrue(result.isSuccess());
+            assertEquals(answer, result.getResult().getContent());
+        }
+        if (scenario.equals("archive")) {
+            var archived = ArgumentCaptor.forClass(ChatHistoryPayload.class);
+            verify(archiveQueue).publish(archived.capture());
+            assertEquals(streaming ? "STREAM" : "BLOCKING", archived.getValue().getResponseMode());
+            assertEquals("SUCCESS", archived.getValue().getStatus());
+            assertEquals(params.getContent(), archived.getValue().getQuestion());
+            assertEquals(answer, archived.getValue().getAnswer());
+            assertEquals("app-1", archived.getValue().getAppId());
+            assertEquals("conversation-1", archived.getValue().getConversationId());
+            assertFalse(archived.getValue().toString().contains("share-1"));
+        } else verifyNoInteractions(archiveQueue);
+        if (scenario.equals("no-session")) {
+            verify(cache, never()).set(any());
+        } else {
+            var saved = ArgumentCaptor.forClass(ChatConversation.class);
+            verify(cache).set(saved.capture());
+            assertEquals(params.getContent(), saved.getValue().getMessages().get(0).getContent());
+            assertEquals(answer, saved.getValue().getMessages().get(1).getContent());
+        }
     }
 
     @Test

@@ -7,6 +7,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.jeecg.common.api.vo.Result;
 import org.jeecg.common.exception.JeecgBootException;
 import org.jeecg.config.shiro.IgnoreAuth;
+import org.jeecg.modules.airag.app.history.ChatHistoryRecorder;
 import org.jeecg.modules.airag.app.service.IAiragChatService;
 import org.jeecg.modules.airag.app.service.impl.AiragChatRateLimitService;
 import org.jeecg.modules.airag.app.vo.ChatCompletionResult;
@@ -42,6 +43,7 @@ public class MianyangChatController {
             return buildErrorEmitter(e.getMessage());
         }
         try {
+            request.setAttribute(ChatHistoryRecorder.FORMAL_ENTRY, Boolean.TRUE);
             return chatService.send(params);
         } catch (JeecgBootException e) {
             log.warn("mianyang聊天发送接口访问校验失败: {}", e.getMessage());
@@ -59,6 +61,7 @@ public class MianyangChatController {
             return Result.error(e.getMessage());
         }
         try {
+            request.setAttribute(ChatHistoryRecorder.FORMAL_ENTRY, Boolean.TRUE);
             return Result.OK(chatService.completions(params));
         } catch (JeecgBootException e) {
             return Result.error(e.getMessage());

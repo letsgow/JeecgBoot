@@ -14,8 +14,20 @@
 两条新路径由独立的 `MianyangChatController` 提供，各自具有独立处理方法，
 不再与原接口共用路径映射。模型调用、知识库、会话处理和限流仍复用现有服务。
 以后可在该控制器接入 mianyang 专用业务逻辑，不影响原 `/airag/chat/send` 和 `/airag/chat/completions`。
-本次拆分未新增专用对话记录表或额外记录规则；现有会话保存行为和 `izSaveSession` 参数保持不变。
+两个 mianyang 入口均复用现有 MySQL 异步归档，不新增专用记录表；需要归档的每次正文请求须传数字 `saveHistory: 1`。
+不传时仍仅按原规则保存 Redis 会话；`izSaveSession: false` 时 Redis 会话和 MySQL 归档均不保存。
 原有接口继续可用。选择新路径不会改变应用自身的提示词或知识库配置。
+
+### MySQL 归档接入
+
+正文请求加入 `"saveHistory": 1` 即请求归档；字符串 `"1"`、`true`、`1.0` 不启用，开关不在轮次间继承。
+推荐问题继续传 `"izSaveSession": false`，不会归档。服务端总开关为 `jeecg.airag.history.enabled`，默认 `true`。
+
+问答保存在业务库 `airag_chat_history`，采集到的知识库检索和分片分别保存在
+`airag_chat_retrieval`、`airag_chat_retrieval_chunk`。部署前确认三张表已建立；建表脚本为后端根目录下
+`db/airag-chat-history-design.sql`（MySQL 8.0+，未接入 Flyway，已有表需先核对结构，不重复执行建表）。
+归档异步处理，接口成功不等于已入库，可按响应 `requestId` 查询 `airag_chat_history.request_id`；
+原有 Redis 多轮上下文和匿名 Session 绑定不变，MySQL 归档不自动恢复或回填会话。
 
 ### 匿名访问条件与令牌获取
 
@@ -39,7 +51,8 @@ Content-Type: application/json
 {
   "appId": "正文应用ID",
   "shareToken": "正文应用分享令牌",
-  "content": "学校宿舍怎么样？"
+  "content": "学校宿舍怎么样？",
+  "saveHistory": 1
 }
 ```
 
@@ -197,6 +210,7 @@ Content-Type: application/json
 | `topicId` | string | 否 | 话题 id。正文多轮对话必须回传 |
 | `shareToken` | string | 匿名必填 | 已发布应用的分享令牌 |
 | `izSaveSession` | boolean | 否 | `false` 表示不落会话，推荐场景建议设 `false` |
+| `saveHistory` | integer | 否 | 仅数字 `1` 请求 MySQL 归档；不传或 `izSaveSession: false` 时不归档 |
 | `flowInputs` | object | 否 | 工作流入参，仅流程类应用需要 |
 | `enableSearch` | boolean | 否 | 联网搜索开关 |
 | `enableThink` | boolean | 否 | 深度思考开关 |
@@ -458,6 +472,7 @@ export interface ChatSendParams {
   topicId?: string;
   shareToken?: string;
   izSaveSession?: boolean;
+  saveHistory?: 0 | 1;
   images?: string[];
   files?: string[];
   flowInputs?: Record<string, unknown>;
@@ -515,6 +530,7 @@ const answer = await chatCompletions({
   content: question,
   conversationId: current.conversationId || '',
   topicId: current.topicId || '',
+  saveHistory: 1,
 });
 
 current.conversationId = answer.conversationId;
