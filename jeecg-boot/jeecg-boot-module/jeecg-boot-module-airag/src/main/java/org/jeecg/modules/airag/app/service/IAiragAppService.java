@@ -14,7 +14,7 @@ import java.util.List;
 public interface IAiragAppService extends IService<AiragApp> {
 
     /**
-     * 发布/取消发布应用，并维护分享令牌
+     * 发布/取消发布应用，有分享令牌时沿用原令牌
      *
      * @param id 应用ID
      * @param release true=发布，false=取消发布
@@ -23,6 +23,9 @@ public interface IAiragAppService extends IService<AiragApp> {
      * @since 2026-07-21 【issues/9787】应用级分享令牌
      */
     String releaseApp(String id, boolean release);
+
+    /** 更换分享令牌，不改变应用发布状态。 */
+    String resetShareToken(String id);
 
 	/**
 	 * 复制应用

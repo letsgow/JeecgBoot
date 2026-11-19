@@ -115,6 +115,15 @@
                       </a-menu-item>
                       <a-menu-divider/>
                     </template>
+                    <a-menu-item
+                      v-if="item.status === 'release' || (item.status === 'enable' && item.shareToken)"
+                      v-auth="'airag:app:edit'"
+                      key="reset-share-token"
+                      @click.prevent.stop="handleResetShareToken(item)"
+                    >
+                      <Icon icon="ant-design:reload-outlined" size="14" />
+                      重置分享令牌
+                    </a-menu-item>
                     <a-menu-item key="copy" @click.prevent.stop="handleCopyClick(item)">
                       <Icon icon="ant-design:copy-outlined" size="16"></Icon> 复制
                     </a-menu-item>
@@ -168,7 +177,7 @@
   import AiAppSendModal from './components/AiAppSendModal.vue';
   import Icon from '@/components/Icon';
   import { $electron } from "@/electron";
-  import { appList, copyApp, deleteApp, releaseApp, queryById } from './AiApp.api';
+  import { appList, copyApp, deleteApp, releaseApp, queryById, resetShareToken } from './AiApp.api';
   import { useMessage } from '@/hooks/web/useMessage';
   import { copyTextToClipboard } from '@/hooks/web/useCopyToClipboard';
   import JInput from '@/components/Form/src/jeecg/components/JInput.vue';
@@ -207,7 +216,7 @@
       const [registerModal, { openModal }] = useModal();
       const [registerSettingModal, { openModal: openAppModal }] = useModal();
       const [registerAiAppSendModal, { openModal: openAiAppSendModal }] = useModal();
-      const { createMessage, createConfirmSync } = useMessage();
+      const { createMessage, createConfirm, createConfirmSync } = useMessage();
       //查询参数
       const queryParam = reactive<any>({});
       //查询区域label宽度
@@ -292,7 +301,6 @@
        * @param item
        */
       function handleEditClick(item) {
-        console.log('item:::', item);
         openAppModal(true, {
           isUpdate: true,
           ...item,
@@ -304,7 +312,7 @@
        */
       function handleViewClick(item: any) {
         let url = '/ai/app/chat/' + item.id;
-        if (item.shareToken) {
+        if (item.status === 'release' && item.shareToken) {
           url += '?shareToken=' + item.shareToken;
         }
 
@@ -324,7 +332,7 @@
        */
       function getShareUrl(item: any) {
         const shareToken = item?.shareToken;
-        if (!item?.id || !shareToken || shareToken === '发布成功' || shareToken === '取消发布成功') {
+        if (!item?.id || item.status !== 'release' || !shareToken || shareToken === '发布成功' || shareToken === '取消发布成功') {
           return '';
         }
         return `${document.location.protocol}//${window.location.host}/ai/app/chat/${item.id}?shareToken=${shareToken}`;
@@ -360,6 +368,19 @@
         } else {
           createMessage.error('复制失败');
         }
+      }
+
+      function handleResetShareToken(item: any) {
+        createConfirm({
+          iconType: 'warning',
+          title: '重置分享令牌',
+          content: '系统将生成新令牌，旧分享链接将失效。请更新已分发的链接和接入配置。',
+          okText: '重置',
+          cancelText: '取消',
+          async onOk() {
+            item.shareToken = await resetShareToken(item.id);
+          },
+        });
       }
 
       /**
@@ -405,8 +426,8 @@
         let flag = await createConfirmSync({
           title: toRelease ? '发布应用' : '取消发布',
           content: toRelease
-            ? '确定发布吗？发布后将生成分享链接（访客无需登录），且不允许再修改应用。'
-            : '确定取消发布吗？取消后分享链接将失效。',
+            ? '确定发布吗？发布后访客可通过分享链接免登录访问，应用配置将锁定。已有分享链接会继续使用。'
+            : '确定取消发布吗？分享链接将暂停访问，重新发布后会恢复。',
           okText: '确定',
           cancelText: '取消',
         });
@@ -433,7 +454,6 @@
             }
           } else {
             item.status = 'enable';
-            item.shareToken = undefined;
           }
         }
       }
@@ -486,6 +506,7 @@
         handleEditClick,
         handleViewClick,
         handleCopyShareLink,
+        handleResetShareToken,
         handleCopyClick,
         handleDeleteClick,
         registerSettingModal,

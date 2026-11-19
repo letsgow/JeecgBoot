@@ -167,10 +167,24 @@ public class AiragAppController extends JeecgController<AiragApp, IAiragAppServi
             }
         }
         String shareToken = airagAppService.releaseApp(id, release);
-        // result 固定返回 shareToken（取消发布为 null），避免与提示文案混用
-        Result<String> result = Result.OK(shareToken);
-        result.setMessage(release ? "发布成功" : "取消发布成功");
-        return result;
+        return Result.OK(release ? "发布成功" : "取消发布成功", shareToken);
+    }
+
+    /** 重置分享令牌，不改变发布状态。 */
+    @PostMapping("/shareToken/reset")
+    @RequiresPermissions("airag:app:edit")
+    public Result<String> resetShareToken(@RequestParam("id") String id, HttpServletRequest request) {
+        AssertUtils.assertNotEmpty("id必须填写", id);
+        AiragApp app = airagAppService.getById(id);
+        if (app == null) {
+            return Result.error("应用不存在");
+        }
+        if (MybatisPlusSaasConfig.OPEN_SYSTEM_TENANT_CONTROL
+                && (oConvertUtils.isEmpty(app.getTenantId())
+                || !app.getTenantId().equals(TokenUtils.getTenantIdByRequest(request)))) {
+            return Result.error("操作失败，不能操作其他租户的AI应用！");
+        }
+        return Result.OK("分享令牌已重置", airagAppService.resetShareToken(id));
     }
 
     /**

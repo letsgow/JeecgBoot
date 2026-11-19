@@ -75,7 +75,7 @@ public class AiragAppServiceImpl extends ServiceImpl<AiragAppMapper, AiragApp> i
 
     /**
      * 发布/取消发布应用，并维护分享令牌。
-     * 发布时生成随机 shareToken；取消发布时清空。
+     * 首次发布生成令牌，取消发布仅修改状态。
      *
      * @param id 应用ID
      * @param release true=发布，false=取消发布
@@ -84,29 +84,54 @@ public class AiragAppServiceImpl extends ServiceImpl<AiragAppMapper, AiragApp> i
      * @since 2026-07-21 【issues/9787】应用级分享令牌
      */
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public String releaseApp(String id, boolean release) {
         AssertUtils.assertNotEmpty("id必须填写", id);
         if (release) {
-            String shareToken = java.util.UUID.randomUUID().toString().replace("-", "");
-            boolean updated = this.lambdaUpdate()
+            // 在同一次更新中选择已有令牌，避免并发发布或重置时写回旧令牌。
+            this.lambdaUpdate()
                     .eq(AiragApp::getId, id)
                     .set(AiragApp::getStatus, AiAppConsts.STATUS_RELEASE)
-                    .set(AiragApp::getShareToken, shareToken)
+                    .setSql("share_token = COALESCE(NULLIF(share_token, ''), {0})", newShareToken())
                     .update();
-            if (!updated) {
-                throw new JeecgBootBizTipException("发布失败，应用不存在或已被删除");
+            AiragApp app = this.lambdaQuery()
+                    .select(AiragApp::getStatus, AiragApp::getShareToken)
+                    .eq(AiragApp::getId, id).one();
+            if (app == null || !AiAppConsts.STATUS_RELEASE.equals(app.getStatus())
+                    || oConvertUtils.isEmpty(app.getShareToken())) {
+                throw new JeecgBootBizTipException("发布失败，未能获取已发布应用的分享令牌");
             }
-            return shareToken;
+            return app.getShareToken();
         }
         boolean updated = this.lambdaUpdate()
                 .eq(AiragApp::getId, id)
                 .set(AiragApp::getStatus, AiAppConsts.STATUS_ENABLE)
-                .set(AiragApp::getShareToken, null)
                 .update();
         if (!updated) {
             throw new JeecgBootBizTipException("取消发布失败，应用不存在或已被删除");
         }
         return null;
+    }
+
+    @Override
+    public String resetShareToken(String id) {
+        AssertUtils.assertNotEmpty("id必须填写", id);
+        String token = newShareToken();
+        boolean updated = this.lambdaUpdate()
+                .eq(AiragApp::getId, id)
+                .and(state -> state.eq(AiragApp::getStatus, AiAppConsts.STATUS_RELEASE)
+                        .or(unpublished -> unpublished.eq(AiragApp::getStatus, AiAppConsts.STATUS_ENABLE)
+                                .apply("NULLIF(share_token, '') IS NOT NULL")))
+                .set(AiragApp::getShareToken, token)
+                .update();
+        if (!updated) {
+            throw new JeecgBootBizTipException("重置分享令牌失败，仅已发布或已取消发布的应用可重置");
+        }
+        return token;
+    }
+
+    private static String newShareToken() {
+        return java.util.UUID.randomUUID().toString().replace("-", "");
     }
 
 	/**

@@ -7,6 +7,7 @@ export enum Api {
   save = '/airag/app/edit',
   copy = '/airag/app/copy',
   release = '/airag/app/release',
+  resetShareToken = '/airag/app/shareToken/reset',
   delete = '/airag/app/delete',
   queryById = '/airag/app/queryById',
   queryBathById = '/airag/knowledge/query/batch/byId',
@@ -80,6 +81,10 @@ export function releaseApp(appId: string, release = false) {
       release: release,
     }
   }, {joinParamsToUrl: true, isTransformResponse: false});
+}
+
+export function resetShareToken(id: string) {
+  return defHttp.post<string>({ url: Api.resetShareToken, params: { id } }, { joinParamsToUrl: true });
 }
 
 /**
