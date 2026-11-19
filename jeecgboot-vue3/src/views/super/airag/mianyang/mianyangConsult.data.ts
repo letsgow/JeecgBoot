@@ -1,4 +1,4 @@
-import { BasicColumn } from '/@/components/Table';
+import { BasicColumn, FormSchema } from '/@/components/Table';
 
 const SORT_FIELDS = ['firstTime', 'lastTime', 'turnCount'];
 
@@ -53,6 +53,19 @@ export const columns: BasicColumn[] = [
     dataIndex: 'turnCount',
     width: 90,
     sorter: true,
+  },
+];
+
+export const searchFormSchema: FormSchema[] = [
+  {
+    field: 'dateRange',
+    label: '起止日期',
+    component: 'RangePicker',
+    componentProps: {
+      valueType: 'Date',
+      placeholder: ['开始日期', '结束日期'],
+    },
+    colProps: { span: 8 },
   },
 ];
 

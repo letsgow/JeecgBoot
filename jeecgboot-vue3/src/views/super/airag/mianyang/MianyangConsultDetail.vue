@@ -62,15 +62,11 @@
   const session = ref<SessionDetail | null>(null);
   const loading = ref(false);
 
-  const [registerDrawer] = useDrawerInner(async (data: { conversationId: string; appId?: string }) => {
+  const [registerDrawer] = useDrawerInner(async (data: { conversationId: string }) => {
     session.value = null;
     loading.value = true;
     try {
-      const params: { conversationId: string; appId?: string } = { conversationId: data.conversationId };
-      if (data.appId) {
-        params.appId = data.appId;
-      }
-      session.value = await detail(params);
+      session.value = await detail({ conversationId: data.conversationId });
     } catch {
       session.value = null;
     } finally {

@@ -1,45 +1,28 @@
 <template>
   <div class="mianyang-consult">
-    <div class="jeecg-basic-table-form-container">
-      <a-form :model="query" @keyup.enter="handleSearch">
-        <a-row :gutter="16">
-          <a-col :xl="8" :lg="10" :md="12" :sm="24">
-            <a-form-item label="起止日期">
-              <a-range-picker v-model:value="query.range" value-format="YYYY-MM-DD" allow-clear style="width: 100%" />
-            </a-form-item>
-          </a-col>
-          <a-col :xl="6" :lg="8" :md="12" :sm="24">
-            <a-form-item label="应用 ID">
-              <a-input v-model:value="query.appId" allow-clear placeholder="可空，筛选包含该应用的会话" />
-            </a-form-item>
-          </a-col>
-          <a-col :xl="6" :lg="6" :md="12" :sm="24">
-            <a-form-item>
-              <a-button type="primary" preIcon="ant-design:search-outlined" @click="handleSearch">查询</a-button>
-              <a-button preIcon="ant-design:reload-outlined" style="margin-left: 8px" @click="handleReset">重置</a-button>
-            </a-form-item>
-          </a-col>
-        </a-row>
-      </a-form>
-    </div>
-
-    <div class="daily-bar">
-      <span class="daily-label">按天统计</span>
-      <a-spin :spinning="dailyLoading" size="small" />
-      <span v-if="!dailyLoading && !dailyList.length" class="daily-empty">所选范围内没有会话</span>
-      <a-button
-        v-for="item in dailyList"
-        :key="item.date"
-        size="small"
-        :type="selectedDate === item.date ? 'primary' : 'default'"
-        @click="selectDay(item.date)"
-      >
-        {{ item.date }} · {{ item.sessionCount }}
-      </a-button>
-      <span class="daily-hint">{{ selectedDate ? `列表只看 ${selectedDate}，再次点击该天可看全部日期` : '未选择日期时，列表包含全部日期' }}</span>
-    </div>
-
     <BasicTable @register="registerTable">
+      <template #tableTitle>
+        <div class="table-head">
+          <div class="table-name">绵阳招生咨询</div>
+          <div class="daily-bar">
+            <span class="daily-label">按天统计</span>
+            <a-spin :spinning="dailyLoading" size="small" />
+            <span v-if="!dailyLoading && !dailyList.length" class="daily-empty">所选范围内没有会话</span>
+            <a-button
+              v-for="item in dailyList"
+              :key="item.date"
+              size="small"
+              :type="selectedDate === item.date ? 'primary' : 'default'"
+              @click="selectDay(item.date)"
+            >
+              {{ item.date }} · {{ item.sessionCount }}
+            </a-button>
+            <span class="daily-hint">{{
+              selectedDate ? `列表只看 ${selectedDate}，再次点击该天可看全部日期` : '未选择日期时，列表包含全部日期'
+            }}</span>
+          </div>
+        </div>
+      </template>
       <template #action="{ record }">
         <TableAction :actions="getActions(record)" />
       </template>
@@ -49,18 +32,18 @@
 </template>
 
 <script lang="ts" name="mianyang-consult" setup>
-  import { onMounted, reactive, ref } from 'vue';
+  import { onMounted, ref } from 'vue';
   import { BasicTable, TableAction } from '/@/components/Table';
   import { useDrawer } from '/@/components/Drawer';
   import { useListPage } from '/@/hooks/system/useListPage';
   import MianyangConsultDetail from './MianyangConsultDetail.vue';
-  import { columns, toSortParams } from './mianyangConsult.data';
+  import { columns, searchFormSchema, toSortParams } from './mianyangConsult.data';
   import { daily, DailyCount, list, SessionSummary } from './mianyangConsult.api';
 
-  const query = reactive<{ range?: [string, string]; appId?: string }>({});
   const selectedDate = ref('');
   const dailyList = ref<DailyCount[]>([]);
   const dailyLoading = ref(false);
+  const filters = ref<{ startDate?: string; endDate?: string }>({});
 
   const { tableContext } = useListPage({
     tableProps: {
@@ -68,7 +51,6 @@
       api: list,
       columns,
       rowKey: 'conversationId',
-      useSearchForm: false,
       showIndexColumn: true,
       canResize: true,
       defSort: {
@@ -78,6 +60,21 @@
       pagination: {
         pageSize: 20,
         pageSizeOptions: ['10', '20', '50', '100'],
+      },
+      formConfig: {
+        labelWidth: 74,
+        rowProps: { gutter: 24 },
+        schemas: searchFormSchema,
+        autoAdvancedCol: 4,
+        baseColProps: { xs: 24, sm: 12, md: 6, lg: 6, xl: 6, xxl: 6 },
+        actionColOptions: { xs: 24, sm: 12, md: 6, lg: 6, xl: 6, xxl: 6 },
+        fieldMapToTime: [['dateRange', ['startDate', 'endDate'], 'YYYY-MM-DD']],
+      },
+      handleSearchInfoFn(info) {
+        selectedDate.value = '';
+        filters.value = pickFilter(info);
+        loadDaily();
+        return info;
       },
       actionColumn: {
         width: 80,
@@ -89,12 +86,10 @@
         delete params.column;
         delete params.order;
         delete params.defSortString;
-        const appId = query.appId?.trim();
-        if (appId) {
-          params.appId = appId;
-        } else {
-          delete params.appId;
-        }
+        delete params.dateRange;
+        delete params.startDate;
+        delete params.endDate;
+        delete params.appId;
         if (selectedDate.value) {
           params.date = selectedDate.value;
         } else {
@@ -112,42 +107,26 @@
     loadDaily();
   });
 
-  function currentFilter() {
-    const params: { startDate?: string; endDate?: string; appId?: string } = {};
-    if (query.range?.[0]) {
-      params.startDate = query.range[0];
+  function pickFilter(info: Record<string, unknown>) {
+    const next: { startDate?: string; endDate?: string } = {};
+    if (typeof info.startDate === 'string' && info.startDate) {
+      next.startDate = info.startDate;
     }
-    if (query.range?.[1]) {
-      params.endDate = query.range[1];
+    if (typeof info.endDate === 'string' && info.endDate) {
+      next.endDate = info.endDate;
     }
-    const appId = query.appId?.trim();
-    if (appId) {
-      params.appId = appId;
-    }
-    return params;
+    return next;
   }
 
   async function loadDaily() {
     dailyLoading.value = true;
     try {
-      dailyList.value = (await daily(currentFilter())) || [];
+      dailyList.value = (await daily(filters.value)) || [];
     } catch {
       dailyList.value = [];
     } finally {
       dailyLoading.value = false;
     }
-  }
-
-  function handleSearch() {
-    selectedDate.value = '';
-    loadDaily();
-    reload({ page: 1 });
-  }
-
-  function handleReset() {
-    query.range = undefined;
-    query.appId = '';
-    handleSearch();
   }
 
   function selectDay(date: string) {
@@ -162,7 +141,6 @@
         onClick: () => {
           openDrawer(true, {
             conversationId: record.conversationId,
-            appId: query.appId?.trim() || undefined,
           });
         },
       },
@@ -171,14 +149,22 @@
 </script>
 
 <style lang="less" scoped>
+  .table-head {
+    width: 100%;
+  }
+
+  .table-name {
+    margin-bottom: 8px;
+    font-size: 16px;
+    font-weight: 500;
+  }
+
   .daily-bar {
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
     align-items: center;
-    margin: 0 10px 12px;
-    padding: 12px;
-    background: #fff;
+    font-weight: 400;
   }
 
   .daily-label {
