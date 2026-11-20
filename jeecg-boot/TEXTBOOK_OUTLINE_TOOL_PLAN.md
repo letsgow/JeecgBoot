@@ -10,7 +10,7 @@
 改前 `listOutline` 每次最多返回 40 个节点，每个节点 10 个字段：
 
 ```
-sectionId / dataHash / title / level / parentId / ordinal / titlePath / textbookId / unitId / lessonId
+sectionId / ref / title / level / parentId / ordinal / titlePath / textbookId / unitId / lessonId
 ```
 
 此前的构造样本与界面观察（并非同一口径）：
@@ -22,7 +22,7 @@ sectionId / dataHash / title / level / parentId / ordinal / titlePath / textbook
 
 保留 `sectionId`（下钻/读取正文）、`title`、`level`、`titlePath`（引用来源）和 `lessonId`（课时筛选）。删除的字段及原因如下：
 
-- `dataHash`：若每个值为 64 个 ASCII 字符，40 条的值本身共 2560 字节，尚未计字段名；目录导航使用 `sectionId`，无需这个原文锚点
+- `ref`：若每个值为 64 个 ASCII 字符，40 条的值本身共 2560 字节，尚未计字段名；目录导航使用 `sectionId`，无需这个原文锚点
 - `ordinal`、`textbookId`、`unitId`：目录工具不需要把这些排序或内部关联字段发给模型
 - `parentId`：当前输出按文档顺序排列，保留 `level` 与 `titlePath` 表达层级，不再重复父节点 ID
 
@@ -104,7 +104,7 @@ sectionId / dataHash / title / level / parentId / ordinal / titlePath / textbook
 
 - **保留 `lessonId`**：课时在首个标题前有非空正文时，解析器才生成 level 0、父节点为空的「导言」。课时标识可区分重名目录，且是 `listOutline` 的筛选入参
 - **新增 `hasChildren`**：用一条批量 `SELECT DISTINCT parent_id` 查询计算，让模型知道哪些节点还有下级，减少对叶子的无效下钻；代价是额外查询及每节点一个布尔字段
-- **删除 `dataHash` / `ordinal` / `parentId` / `textbookId` / `unitId`**：如 1.1 所述，模型用不上；调试面板对目录类结果只显示 500 字符的 `resultPreview`（`TextbookChatService#extractHits` 要求元素带 `chunkId`，目录节点没有），前端也不依赖这些字段
+- **删除 `ref` / `ordinal` / `parentId` / `textbookId` / `unitId`**：如 1.1 所述，模型用不上；调试面板对目录类结果只显示 500 字符的 `resultPreview`（`TextbookChatService#extractHits` 要求元素带 `chunkId`，目录节点没有），前端也不依赖这些字段
 
 ## 5. 代码改动
 
@@ -215,7 +215,7 @@ sectionId / dataHash / title / level / parentId / ordinal / titlePath / textbook
         }
     }
 
-    /** 保留定位、引用及课时筛选字段，不下发 dataHash、ordinal、parentId、textbookId、unitId。 */
+    /** 保留定位、引用及课时筛选字段，不下发 ref、ordinal、parentId、textbookId、unitId。 */
     static Map<String, Object> outlineNode(String sectionId, String title, int level, String titlePath,
                                           String lessonId) {
         Map<String, Object> item = new LinkedHashMap<>();

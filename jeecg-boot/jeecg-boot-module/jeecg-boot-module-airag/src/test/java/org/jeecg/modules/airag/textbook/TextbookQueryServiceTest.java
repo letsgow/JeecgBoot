@@ -2,6 +2,9 @@ package org.jeecg.modules.airag.textbook;
 
 import org.junit.jupiter.api.Test;
 
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -12,6 +15,11 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 /**
  * 目录工具返回结构的纯函数测试：不连数据库，覆盖范围、截断与字段集合。
@@ -20,6 +28,161 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 范围不再退化成「按文档顺序取前 N 条」，以及内部字段不会重新混进返回体。</p>
  */
 class TextbookQueryServiceTest {
+
+    @Test
+    void sectionAndOutlineQueriesExposeRefAndNeverTheLegacyField() throws Exception {
+        Connection connection = mock(Connection.class);
+        List<String> queries = new ArrayList<>();
+        when(connection.prepareStatement(anyString())).thenAnswer(invocation -> {
+            queries.add(invocation.getArgument(0));
+            PreparedStatement statement = mock(PreparedStatement.class);
+            stubRows(statement, List.of(Map.of("id", "section", "source_ref", "heading-ref",
+                    "title", "知识准备", "title_path", "知识准备", "content", "知识准备")));
+            return statement;
+        });
+        TextbookQueryService service = new TextbookQueryService(connection, "knowledge", "run");
+        for (Map<String, Object> result : List.of(service.listOutline(null, null, 20).get(0),
+                service.findSectionsByTitle("heading-ref", 20).get(0), service.getSection("section", 100))) {
+            assertEquals("heading-ref", result.get("ref"));
+            assertFalse(result.containsKey("dataHash"));
+        }
+        Map<?, ?> chapter = (Map<?, ?>) service.getChapterOutline("section").get("chapter");
+        assertEquals("heading-ref", chapter.get("ref"));
+        assertFalse(chapter.containsKey("dataHash"));
+        assertTrue(queries.stream().filter(query -> query.startsWith("SELECT s.id,s.source_ref")).count() >= 4);
+        assertTrue(queries.stream().noneMatch(query -> query.contains("data_hash")));
+        assertTrue(queries.stream().filter(query -> query.contains("s.source_ref"))
+                .noneMatch(query -> query.contains("airag_textbook_chunk")));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void graphSearchRanksEntitiesFindsOneHopRelationsAndPrioritizesDirectSections() throws Exception {
+        Connection connection = mock(Connection.class);
+        PreparedStatement entities = mock(PreparedStatement.class);
+        PreparedStatement relations = mock(PreparedStatement.class);
+        PreparedStatement links = mock(PreparedStatement.class);
+        List<String> sql = new ArrayList<>();
+        when(connection.prepareStatement(anyString())).thenAnswer(invocation -> {
+            sql.add(invocation.getArgument(0));
+            return List.of(entities, relations, links).get(sql.size() - 1);
+        });
+        stubRows(entities, List.of(
+                Map.of("id", "noise", "payload", "{\"text\":\"航空历史\",\"description\":\"民航运输的背景\"}"),
+                Map.of("id", "transport", "payload", "{\"normalized_name\":\"民航运输\",\"text\":\"运输\",\"description\":\"运输定义\"}"),
+                Map.of("id", "unrelated", "payload", "{\"text\":\"机场消防\"}")));
+        stubRows(relations, List.of(Map.of(
+                "id", "relation-1", "source_id", "transport", "target_id", "neighbor",
+                "payload", "{\"source_text\":\"民航运输\",\"label\":\"包括\",\"target_text\":\"航空货运\"}",
+                "source_payload", "{\"text\":\"民航运输\"}", "target_payload", "{\"text\":\"航空货运\"}")));
+        stubRows(links, List.of(
+                Map.of("entity_id", "neighbor", "section_id", "neighbor-section", "title_path", "航空货运"),
+                Map.of("entity_id", "transport", "section_id", "direct-section", "title_path", "民航运输 / 定义"),
+                Map.of("entity_id", "neighbor", "section_id", "direct-section", "title_path", "民航运输 / 定义")));
+
+        Map<String, Object> result = new TextbookQueryService(connection, "knowledge", "current-run")
+                .searchGraph("民航运输的定义是什么", 1, 16);
+
+        List<Map<String, Object>> found = (List<Map<String, Object>>) result.get("entities");
+        assertEquals(1, found.size());
+        assertEquals("transport", found.get(0).get("id"));
+        assertEquals("民航运输", found.get(0).get("name"));
+        assertEquals(List.of("民航运输 / 定义"), found.get(0).get("sectionTitlePaths"));
+        assertEquals(List.of("direct-section", "neighbor-section"), result.get("sectionIds"));
+        Map<String, Object> relation = ((List<Map<String, Object>>) result.get("relations")).get(0);
+        assertEquals("民航运输", relation.get("source"));
+        assertEquals("包括", relation.get("relation"));
+        assertEquals("航空货运", relation.get("target"));
+        assertTrue(sql.get(1).contains("r.source_id IN (?) OR r.target_id IN (?)"));
+        assertTrue(sql.get(2).contains("g.status='matched'"));
+        assertTrue(sql.get(2).contains("s.import_id=g.import_id"));
+        verify(entities).setString(1, "current-run");
+        verify(relations).setString(1, "current-run");
+        verify(relations).setString(2, "transport");
+        verify(relations).setString(3, "transport");
+        verify(relations).setInt(4, 16);
+        verify(links).setString(1, "current-run");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void graphSearchMatchesChinesePhrasesDescriptionAndCaseInsensitiveCode() throws Exception {
+        Connection connection = mock(Connection.class);
+        PreparedStatement entities = mock(PreparedStatement.class);
+        PreparedStatement links = mock(PreparedStatement.class);
+        when(connection.prepareStatement(anyString())).thenReturn(entities, links);
+        stubRows(entities, List.of(
+                Map.of("id", "code", "payload", "{\"text\":\"仪表飞行\",\"code\":\"IFR\"}"),
+                Map.of("id", "description", "payload", "{\"text\":\"相关业务\",\"description\":\"航空货运流程\"}"),
+                Map.of("id", "phrase", "payload", "{\"text\":\"民航机场设施\"}")));
+        stubRows(links, List.of());
+
+        Map<String, Object> result = new TextbookQueryService(connection, "knowledge", "run")
+                .searchGraph("ifr、货运与机场的关系", 10, 0);
+
+        List<Map<String, Object>> found = (List<Map<String, Object>>) result.get("entities");
+        assertEquals(Set.of("code", "description", "phrase"),
+                found.stream().map(entity -> entity.get("id")).collect(java.util.stream.Collectors.toSet()));
+        assertEquals(List.of(), result.get("relations"));
+        assertEquals(List.of(), result.get("sectionIds"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void graphSearchAlsoFollowsIncomingRelationsAndFallsBackToEntityNamesAndRelationText() throws Exception {
+        Connection connection = mock(Connection.class);
+        PreparedStatement entities = mock(PreparedStatement.class);
+        PreparedStatement relations = mock(PreparedStatement.class);
+        PreparedStatement links = mock(PreparedStatement.class);
+        when(connection.prepareStatement(anyString())).thenReturn(entities, relations, links);
+        stubRows(entities, List.of(Map.of("id", "airport", "payload", "{\"text\":\"机场\"}")));
+        stubRows(relations, List.of(Map.of("source_id", "airline", "target_id", "airport",
+                "payload", "{\"text\":\"使用\"}", "source_payload", "{\"normalized_name\":\"航空公司\"}",
+                "target_payload", "{\"text\":\"机场\"}")));
+        stubRows(links, List.of(Map.of("entity_id", "airline", "section_id", "neighbor", "title_path", "航空公司")));
+
+        Map<String, Object> result = new TextbookQueryService(connection, "knowledge", "run")
+                .searchGraph("机场", 10, 1);
+
+        Map<String, Object> relation = ((List<Map<String, Object>>) result.get("relations")).get(0);
+        assertEquals("航空公司", relation.get("source"));
+        assertEquals("使用", relation.get("relation"));
+        assertEquals("机场", relation.get("target"));
+        assertEquals(List.of("neighbor"), result.get("sectionIds"));
+        verify(links).setString(2, "airport");
+        verify(links).setString(3, "airline");
+        verify(relations).setInt(4, 1);
+    }
+
+    @Test
+    void graphMissDoesNotQueryRelationsOrLinksAndBlankQueriesAvoidDatabase() throws Exception {
+        Connection connection = mock(Connection.class);
+        PreparedStatement entities = mock(PreparedStatement.class);
+        when(connection.prepareStatement(anyString())).thenReturn(entities);
+        stubRows(entities, List.of(Map.of("id", "entity", "payload", "{\"text\":\"机场\"}")));
+        TextbookQueryService service = new TextbookQueryService(connection, "knowledge", "run");
+
+        assertEquals(Map.of("entities", List.of(), "relations", List.of(), "sectionIds", List.of()),
+                service.searchGraph("火车铁路", 10, 16));
+        verify(connection).prepareStatement(anyString());
+        Connection unused = mock(Connection.class);
+        assertEquals(List.of(), new TextbookQueryService(unused, "knowledge", "run")
+                .searchGraph("  ", 10, 16).get("entities"));
+        verify(unused, never()).prepareStatement(anyString());
+    }
+
+    private static ResultSet rows(List<Map<String, String>> values) throws Exception {
+        ResultSet result = mock(ResultSet.class);
+        int[] index = {-1};
+        when(result.next()).thenAnswer(invocation -> ++index[0] < values.size());
+        when(result.getString(anyString())).thenAnswer(invocation -> values.get(index[0]).get(invocation.getArgument(0)));
+        return result;
+    }
+
+    private static void stubRows(PreparedStatement statement, List<Map<String, String>> values) throws Exception {
+        ResultSet result = rows(values);
+        when(statement.executeQuery()).thenReturn(result);
+    }
 
     @Test
     void outlineWithoutParentCoversTopLevelAndItsDirectChildren() {

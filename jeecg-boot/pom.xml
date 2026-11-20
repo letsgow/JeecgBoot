@@ -630,6 +630,14 @@
                 <profile.name>dev</profile.name>
             </properties>
         </profile>
+        <!-- 本地测试 -->
+        <profile>
+            <id>local</id>
+            <properties>
+                <!--当前环境-->
+                <profile.name>local</profile.name>
+            </properties>
+        </profile>
         <!-- 测试 -->
         <profile>
             <id>test</id>

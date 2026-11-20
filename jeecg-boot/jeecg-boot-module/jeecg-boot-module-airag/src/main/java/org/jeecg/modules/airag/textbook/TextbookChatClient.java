@@ -150,7 +150,7 @@ public final class TextbookChatClient {
                     JSONObject citation = new JSONObject();
                     citation.put("titlePath", hit.get("titlePath"));
                     citation.put("sectionId", hit.get("sectionId"));
-                    citation.put("dataHash", hit.get("dataHash"));
+                    citation.put("ref", hit.get("ref"));
                     citation.put("textbookId", hit.get("textbookId"));
                     citation.put("unitId", hit.get("unitId"));
                     citation.put("lessonId", hit.get("lessonId"));

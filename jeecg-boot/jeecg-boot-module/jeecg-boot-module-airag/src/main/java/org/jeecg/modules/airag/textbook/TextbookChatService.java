@@ -23,9 +23,12 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -165,7 +168,7 @@ public class TextbookChatService {
             if (!stream.active()) return;
             aiChatHandler.chat(agent.modelId(), messages, chatParams)
                     .onPartialResponse(stream::partial)
-                    .onToolExecuted(execution -> stream.tool(toolEvent(execution, reportedHits.getAndSet(null))))
+                    .onToolExecuted(execution -> stream.tool(execution, reportedHits.getAndSet(null)))
                     .onCompleteResponse(response -> {
                         String answer = response.aiMessage() == null ? null : response.aiMessage().text();
                         FinishReason reason = response.finishReason();
@@ -196,6 +199,7 @@ public class TextbookChatService {
         private final StringBuilder partial = new StringBuilder();
         private final Map<String, Object> metadata = new LinkedHashMap<>();
         private final List<Map<String, Object>> tools = new ArrayList<>();
+        private final Map<String, Map<String, Object>> citationHits = new LinkedHashMap<>();
         private boolean ended;
         private TextbookImportService resource;
         /** 模型输入追踪；为 null 表示本次关闭了追踪。 */
@@ -262,10 +266,30 @@ public class TextbookChatService {
             send(emitter, "message", token);
         }
 
-        synchronized void tool(Map<String, Object> event) {
-            if (!active() || event == null) return;
+        synchronized void tool(ToolExecution execution, List<Map<String, Object>> hits) {
+            if (!active()) return;
+            collectCitations(hits);
+            Map<String, Object> event = toolEvent(execution, hits);
+            if (event == null) return;
             tools.add(event);
             send(emitter, "tool", event);
+        }
+
+        private void collectCitations(Object hits) {
+            for (Map<?, ?> hit : toolItems(hits)) {
+                if (!(hit.get("importId") instanceof String importId) || importId.isBlank()
+                        || !(hit.get("chunkId") instanceof String chunkId) || chunkId.isBlank()) continue;
+                Map<String, Object> copy = new LinkedHashMap<>();
+                hit.forEach((key, value) -> copy.put(String.valueOf(key), value));
+                citationHits.merge(importId + ":" + chunkId, copy,
+                        (previous, current) -> citationScore(current) > citationScore(previous) ? current : previous);
+            }
+        }
+
+        private List<Map<String, Object>> citations() {
+            return citationHits.values().stream()
+                    .sorted(Comparator.comparingDouble(TextbookChatService::citationScore).reversed())
+                    .limit(8).map(TextbookToolBuilder::identifyHit).toList();
         }
 
         synchronized void finish(String answer, String error) {
@@ -292,6 +316,7 @@ public class TextbookChatService {
                 Map<String, Object> event = ids();
                 event.put("persist", saved ? "saved" : "failed");
                 event.put("answer", body);
+                event.put("citations", citations());
                 if (traceFile != null) event.put("traceFile", String.valueOf(traceFile));
                 if (error == null) {
                     event.put("status", "ok");
@@ -314,12 +339,16 @@ public class TextbookChatService {
             var replay = turn.replay();
             emitSession();
             if (replay.intent() != null) send(emitter, "intent", replay.intent());
-            if (replay.tools() != null) replay.tools().forEach(event -> send(emitter, "tool", event));
+            if (replay.tools() != null) replay.tools().forEach(event -> {
+                collectCitations(event.get("hits"));
+                send(emitter, "tool", event);
+            });
             if (replay.answer() != null) send(emitter, "message", replay.answer());
             Map<String, Object> event = ids();
             event.put("persist", "saved");
             event.put("replayed", true);
             event.put("answer", replay.answer() == null ? "" : replay.answer());
+            event.put("citations", citations());
             if ("completed".equals(replay.status())) {
                 event.put("status", "ok");
                 send(emitter, "done", event);
@@ -360,6 +389,7 @@ public class TextbookChatService {
             event.put("arguments", execution.request().arguments());
             String result = execution.result();
             event.put("resultLength", result == null ? 0 : result.length());
+            event.put("step", summarizeToolStep(execution.request().name(), execution.request().arguments(), result, hits));
             if (hits != null && !hits.isEmpty()) {
                 event.put("hitCount", hits.size());
                 event.put("hits", hits.stream().map(TextbookToolBuilder::identifyHit).toList());
@@ -375,10 +405,143 @@ public class TextbookChatService {
     }
 
     /** 工具结果摘要，超长时截断，避免 SSE 事件过大。 */
-    private String preview(String result) {
+    private static String preview(String result) {
         if (result == null) return "";
         return result.length() <= TOOL_PREVIEW_CHARS
                 ? result : result.substring(0, TOOL_PREVIEW_CHARS) + "…";
+    }
+
+    static Map<String, Object> summarizeToolStep(String toolName, String arguments, String result,
+                                                 List<Map<String, Object>> hits) {
+        Object parsed = parseToolJson(result);
+        Map<?, ?> payload = parsed instanceof Map<?, ?> object ? object : Map.of();
+        Map<?, ?> args = parseToolJson(arguments) instanceof Map<?, ?> object ? object : Map.of();
+        String mode = toolText(payload.get("mode"));
+        if ("getChapterContent".equals(toolName) && !List.of("search", "sequential").contains(mode)) {
+            mode = toolText(args.get("query")).isBlank() ? "sequential" : "search";
+        }
+        String action = switch (toolName == null ? "" : toolName) {
+            case "searchByGraph" -> "图谱过筛 + 章节子树向量召回";
+            case "searchContent" -> "全库向量语义检索";
+            case "findSectionByTitle" -> "按标题定位章节";
+            case "getChapterContent" -> "search".equals(mode) ? "章节子树向量召回" : "顺序通读章节正文";
+            case "getBookOutline" -> "读取全书目录树";
+            case "getChapterEntities" -> "读取章节图谱实体";
+            default -> "执行工具调用";
+        };
+        Map<String, Object> step = new LinkedHashMap<>();
+        step.put("action", action);
+        if (!mode.isBlank()) step.put("mode", mode);
+        String summary = result == null || result.isBlank() ? "工具未返回结果"
+                : parsed == null && (result.stripLeading().startsWith("{") || result.stripLeading().startsWith("["))
+                ? "工具结果无法解析" : preview(result.strip());
+        List<Map<?, ?>> resultHits = toolItems(parsed instanceof List<?> ? parsed : payload.get("hits"));
+        int hitCount = hits == null ? resultHits.size() : hits.size();
+        switch (toolName == null ? "" : toolName) {
+            case "searchByGraph" -> {
+                if (parsed instanceof Map<?, ?>) {
+                    List<Map<?, ?>> entities = toolItems(payload.get("entities"));
+                    List<Map<?, ?>> relations = toolItems(payload.get("relations"));
+                    String description = switch (mode) {
+                        case "graph_guided" -> "图谱引导";
+                        case "graph_plus_global" -> "图谱+全库补查";
+                        case "global_fallback" -> "全库兜底";
+                        default -> "图谱检索";
+                    };
+                    summary = "命中 " + entities.size() + " 个图谱实体、" + relations.size()
+                            + " 条关系（" + description + "），召回 " + hitCount + " 条分片";
+                    putStepDetails(step, "entities", entities.stream().map(entity -> toolText(entity.get("name"))).toList(), 8);
+                    List<String> descriptions = new ArrayList<>();
+                    for (Map<?, ?> relation : relations) {
+                        String source = toolText(relation.get("source"));
+                        String verb = toolText(relation.get("relation"));
+                        String target = toolText(relation.get("target"));
+                        if (!source.isBlank() && !verb.isBlank() && !target.isBlank()) {
+                            descriptions.add(source + " —" + verb + "→ " + target);
+                        }
+                    }
+                    putStepDetails(step, "relations", descriptions, 8);
+                }
+            }
+            case "searchContent" -> {
+                if (parsed instanceof List<?> || hits != null) summary = "召回 " + hitCount + " 条分片";
+            }
+            case "findSectionByTitle" -> {
+                if (payload.get("candidates") instanceof List<?>) {
+                    summary = "定位到 " + toolItems(payload.get("candidates")).size() + " 个候选章节";
+                }
+            }
+            case "getChapterContent" -> {
+                if ("search".equals(mode) && (payload.get("hits") instanceof List<?> || hits != null)) {
+                    summary = "召回 " + hitCount + " 条分片";
+                } else if ("sequential".equals(mode) && payload.get("returnedChars") instanceof Number returned
+                        && payload.get("totalChars") instanceof Number total) {
+                    summary = "顺序读取 " + returned.intValue() + "/" + total.intValue() + " 字符";
+                }
+            }
+            case "getBookOutline" -> {
+                long titles = result == null ? 0 : result.lines().filter(line -> line.stripLeading().startsWith("- ")).count();
+                if (titles > 0) summary = "读取到 " + titles + " 个目录标题";
+            }
+            case "getChapterEntities" -> {
+                if (parsed instanceof List<?>) {
+                    List<Map<?, ?>> entities = toolItems(parsed);
+                    summary = "读取到 " + entities.size() + " 个图谱实体";
+                    putStepDetails(step, "entities", entities.stream().map(entity -> toolText(entity.get("text"))).toList(), 8);
+                }
+            }
+            default -> { }
+        }
+        List<String> sections = new ArrayList<>();
+        for (Object values : List.of(hits == null ? List.of() : hits, resultHits,
+                toolItems(payload.get("candidates")), toolItems(payload.get("sources")))) {
+            for (Map<?, ?> item : toolItems(values)) sections.add(toolText(item.get("titlePath")));
+        }
+        putStepDetails(step, "sections", sections, 6);
+        step.put("summary", summary);
+        return step;
+    }
+
+    private static Object parseToolJson(String value) {
+        if (value == null || value.isBlank()) return null;
+        String text = value.stripLeading();
+        if (!text.startsWith("{") && !text.startsWith("[")) return null;
+        try {
+            return JSON.parse(text);
+        } catch (RuntimeException ignored) {
+            return null;
+        }
+    }
+
+    private static List<Map<?, ?>> toolItems(Object value) {
+        List<Map<?, ?>> items = new ArrayList<>();
+        if (value instanceof List<?> values) {
+            for (Object item : values) if (item instanceof Map<?, ?> object) items.add(object);
+        }
+        return items;
+    }
+
+    private static String toolText(Object value) {
+        return value instanceof String text ? text.strip() : "";
+    }
+
+    private static void putStepDetails(Map<String, Object> step, String key, List<String> values, int limit) {
+        Set<String> unique = new LinkedHashSet<>();
+        for (String value : values) {
+            if (!value.isBlank()) unique.add(value);
+            if (unique.size() == limit) break;
+        }
+        if (!unique.isEmpty()) step.put(key, new ArrayList<>(unique));
+    }
+
+    private static double citationScore(Map<String, Object> hit) {
+        Object score = hit.get("score");
+        try {
+            double value = score instanceof Number number ? number.doubleValue() : Double.parseDouble(String.valueOf(score));
+            return Double.isFinite(value) ? value : Double.NEGATIVE_INFINITY;
+        } catch (NumberFormatException ignored) {
+            return Double.NEGATIVE_INFINITY;
+        }
     }
 
     private void send(SseEmitter emitter, String event, Object data) {

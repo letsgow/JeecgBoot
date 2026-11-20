@@ -155,52 +155,102 @@
         <!-- 工具调用轨迹 -->
         <div v-if="turn.tools.length > 0" class="turn-tools">
           <div class="tools-title">
-            工具调用（{{ turn.tools.length }}）
+            作业过程（{{ turn.tools.length }} 步）
             <span class="tools-tip">模型自主选择的检索步骤</span>
           </div>
           <div v-for="(tool, tIndex) in turn.tools" :key="`${turn.rowKey}-tool-${tIndex}`" class="tool-block">
             <div class="tool-item">
+              <span class="tool-step-number">步骤 {{ tIndex + 1 }}</span>
+              <span class="tool-action">{{ tool.step?.action || tool.toolName }}</span>
               <a-tag color="geekblue">{{ tool.toolName }}</a-tag>
+              <a-tag v-if="tool.step?.mode" color="cyan">{{ toolModeLabel(tool.step.mode) }}</a-tag>
+            </div>
+            <div class="tool-row">
+              <span class="tool-row-label">输入 / 做了什么</span>
               <span class="tool-args">{{ formatArgs(tool.arguments) }}</span>
-              <span class="tool-result">
-                {{ tool.hitCount != null ? tool.hitCount + ' 条分片' : tool.resultLength + ' 字节' }}
-              </span>
+            </div>
+            <div class="tool-row">
+              <span class="tool-row-label">本步结果</span>
+              <span class="tool-result">{{ toolSummary(tool) }}</span>
+            </div>
+            <div v-if="tool.step?.entities?.length" class="tool-row">
+              <span class="tool-row-label">图谱实体</span>
+              <div class="tool-entities">
+                <a-tag v-for="(entity, entityIndex) in tool.step.entities" :key="entityIndex" color="purple">{{ entity }}</a-tag>
+              </div>
+            </div>
+            <div v-if="tool.step?.relations?.length" class="tool-row">
+              <span class="tool-row-label">图谱关系</span>
+              <ul class="tool-evidence-list">
+                <li v-for="(relation, relationIndex) in tool.step.relations" :key="relationIndex">{{ relation }}</li>
+              </ul>
+            </div>
+            <div v-if="tool.step?.sections?.length" class="tool-row">
+              <span class="tool-row-label">定位章节</span>
+              <ul class="tool-evidence-list">
+                <li v-for="(section, sectionIndex) in tool.step.sections" :key="sectionIndex">{{ section }}</li>
+              </ul>
             </div>
 
             <!-- 检索类工具：列出分片标识，点开才拉正文 -->
             <div v-if="tool.hits && tool.hits.length > 0" class="tool-hits">
-              <a-collapse :bordered="false" size="small" @change="(keys) => handleHitExpand(tool, keys)">
+              <a-collapse :bordered="false" size="small" @change="(keys) => handleHitExpand(tool.hits || [], keys)">
                 <a-collapse-panel v-for="hit in tool.hits" :key="hit.uiKey">
                   <template #header>
                     <div class="citation-header">
                       <a-tag color="blue">{{ formatScore(hit.score) }}</a-tag>
-                      <span class="citation-title">{{ hit.titlePath }}</span>
+                      <span class="citation-title">{{ hit.titlePath || hit.chunkId }}</span>
                     </div>
                   </template>
                   <div class="citation-meta">
                     <span>分片：{{ hit.chunkId }}</span>
                     <span>章节：{{ hit.sectionId }}</span>
+                    <span v-if="hit.importId">导入版本（importId）：{{ hit.importId }}</span>
+                    <span v-if="hit.lessonRecordId">课时快照（lessonRecordId）：{{ hit.lessonRecordId }}</span>
+                    <span v-if="hit.textbookId">教材（textbookId）：{{ hit.textbookId }}</span>
+                    <span v-if="hit.unitId">单元（unitId）：{{ hit.unitId }}</span>
                     <span v-if="hit.lessonId">课时：{{ hit.lessonId }}</span>
-                    <span v-if="hit.dataHash">锚点：{{ hit.dataHash }}</span>
+                    <span v-if="hit.ref">标题引用（ref）：{{ hit.ref }}</span>
                   </div>
                   <div v-if="hit.loading" class="citation-content">加载中…</div>
                   <a-alert v-else-if="hit.error" type="error" :message="hit.error" show-icon />
                   <template v-else-if="hit.detail">
                     <div class="citation-meta">
                       <span v-if="hit.detail.filename">文件：{{ hit.detail.filename }}</span>
-                      <span v-if="hit.detail.startOffset != null">位置：{{ hit.detail.startOffset }}-{{ hit.detail.endOffset }}</span>
+                      <span v-if="!hit.importId && hit.detail.importId">导入版本（importId）：{{ hit.detail.importId }}</span>
+                      <span v-if="!hit.lessonRecordId && hit.detail.lessonRecordId">课时快照（lessonRecordId）：{{ hit.detail.lessonRecordId }}</span>
+                      <span v-if="!hit.textbookId && hit.detail.textbookId">教材（textbookId）：{{ hit.detail.textbookId }}</span>
+                      <span v-if="!hit.unitId && hit.detail.unitId">单元（unitId）：{{ hit.detail.unitId }}</span>
+                      <span v-if="!hit.ref && hit.detail.ref">标题引用（ref）：{{ hit.detail.ref }}</span>
+                      <span v-if="hit.detail.startOffset != null && hit.detail.endOffset != null">
+                        章节正文范围：[{{ hit.detail.startOffset }}, {{ hit.detail.endOffset }})
+                      </span>
                     </div>
                     <div class="citation-content">{{ hit.detail.content }}</div>
+                    <div class="source-refs">
+                      <div class="source-refs-title">原块来源（sourceRefs，块内 UTF-16 范围）</div>
+                      <div v-for="(source, sourceIndex) in hit.detail.sourceRefs || []" :key="sourceIndex" class="source-ref">
+                        <div class="citation-meta">
+                          <span>blockId：{{ source.blockId }}</span>
+                          <span>type：{{ source.type || '未返回' }}</span>
+                          <span>ref：{{ source.ref || '无外部引用' }}</span>
+                          <span>块内范围：[{{ source.startOffset }}, {{ source.endOffset }})</span>
+                        </div>
+                        <div v-if="source.text != null" class="citation-content source-ref-text">
+                          <span>{{ sourceTextParts(source).before }}</span
+                          ><mark v-if="sourceTextParts(source).match">{{ sourceTextParts(source).match }}</mark
+                          ><span>{{ sourceTextParts(source).after }}</span>
+                        </div>
+                        <div v-else class="citation-content hint">未返回原块 text，仅展示来源标识与范围。</div>
+                      </div>
+                      <div v-if="!hit.detail.sourceRefs?.length" class="citation-content hint">
+                        暂无原块来源（旧版本可能未保存 sourceRefs），仍可查看分片正文。
+                      </div>
+                    </div>
                   </template>
                   <div v-else class="citation-content hint">展开后加载分片正文</div>
                 </a-collapse-panel>
               </a-collapse>
-            </div>
-
-            <!-- 失败或空结果：直接显示提示文本 -->
-            <div v-else-if="tool.resultPreview" class="tool-preview">
-              <span class="tool-preview-name">{{ tool.toolName }} →</span>
-              <span class="tool-preview-text">{{ tool.resultPreview }}</span>
             </div>
           </div>
         </div>
@@ -225,6 +275,73 @@
             <MarkdownViewer :value="turn.answer" /><span v-if="turn.streaming" class="stream-caret">▍</span>
           </div>
           <div v-else-if="turn.streaming" class="turn-bubble answer-bubble">思考中…<span class="stream-caret">▍</span></div>
+          <div v-if="answerCitations[turn.rowKey].length > 0" class="answer-citations">
+            <div class="answer-citations-title">参考来源 / 溯源信息</div>
+            <a-collapse :bordered="false" size="small">
+              <a-collapse-panel key="citations" :header="`本轮回答溯源（${answerCitations[turn.rowKey].length} 条）`">
+                <a-collapse :bordered="false" size="small" @change="(keys) => handleHitExpand(answerCitations[turn.rowKey], keys)">
+                  <a-collapse-panel v-for="hit in answerCitations[turn.rowKey]" :key="hit.uiKey">
+                    <template #header>
+                      <div class="citation-header">
+                        <a-tag color="blue">{{ formatScore(hit.score) }}</a-tag>
+                        <span class="citation-title">{{ hit.titlePath || hit.chunkId }}</span>
+                      </div>
+                    </template>
+                    <div class="citation-meta">
+                      <span>分片：{{ hit.chunkId }}</span>
+                      <span>章节：{{ hit.sectionId }}</span>
+                      <span v-if="hit.importId">导入版本（importId）：{{ hit.importId }}</span>
+                      <span v-if="hit.lessonRecordId">课时快照（lessonRecordId）：{{ hit.lessonRecordId }}</span>
+                      <span v-if="hit.textbookId">教材（textbookId）：{{ hit.textbookId }}</span>
+                      <span v-if="hit.unitId">单元（unitId）：{{ hit.unitId }}</span>
+                      <span v-if="hit.lessonId">课时：{{ hit.lessonId }}</span>
+                      <span v-if="hit.ref">标题引用（ref）：{{ hit.ref }}</span>
+                    </div>
+                    <div v-if="hit.loading" class="citation-content">加载中…</div>
+                    <a-alert v-else-if="hit.error" type="error" :message="hit.error" show-icon />
+                    <template v-else-if="hit.detail">
+                      <div class="citation-meta">
+                        <span v-if="hit.detail.filename">文件：{{ hit.detail.filename }}</span>
+                        <span v-if="!hit.importId && hit.detail.importId">导入版本（importId）：{{ hit.detail.importId }}</span>
+                        <span v-if="!hit.lessonRecordId && hit.detail.lessonRecordId"
+                          >课时快照（lessonRecordId）：{{ hit.detail.lessonRecordId }}</span
+                        >
+                        <span v-if="!hit.textbookId && hit.detail.textbookId">教材（textbookId）：{{ hit.detail.textbookId }}</span>
+                        <span v-if="!hit.unitId && hit.detail.unitId">单元（unitId）：{{ hit.detail.unitId }}</span>
+                        <span v-if="!hit.ref && hit.detail.ref">标题引用（ref）：{{ hit.detail.ref }}</span>
+                        <span v-if="hit.detail.startOffset != null && hit.detail.endOffset != null">
+                          章节正文范围：[{{ hit.detail.startOffset }}, {{ hit.detail.endOffset }})
+                        </span>
+                      </div>
+                      <div class="citation-content">{{ hit.detail.content }}</div>
+                      <div class="source-refs">
+                        <div class="source-refs-title">原块来源（sourceRefs，块内 UTF-16 范围）</div>
+                        <div v-for="(source, sourceIndex) in hit.detail.sourceRefs || []" :key="sourceIndex" class="source-ref">
+                          <div class="citation-meta">
+                            <span>blockId：{{ source.blockId }}</span>
+                            <span>type：{{ source.type || '未返回' }}</span>
+                            <span>ref：{{ source.ref || '无外部引用' }}</span>
+                            <span>块内范围：[{{ source.startOffset }}, {{ source.endOffset }})</span>
+                          </div>
+                          <div v-if="source.text != null" class="citation-content source-ref-text">
+                            <span>{{ sourceTextParts(source).before }}</span
+                            ><mark v-if="sourceTextParts(source).match">{{ sourceTextParts(source).match }}</mark
+                            ><span>{{ sourceTextParts(source).after }}</span>
+                          </div>
+                          <div v-else class="citation-content hint">未返回原块 text，仅展示来源标识与范围。</div>
+                        </div>
+                        <div v-if="!hit.detail.sourceRefs?.length" class="citation-content hint">
+                          暂无原块来源（旧版本可能未保存 sourceRefs），仍可查看分片正文。
+                        </div>
+                      </div>
+                    </template>
+                    <div v-else class="citation-content hint">展开后加载分片正文</div>
+                  </a-collapse-panel>
+                </a-collapse>
+              </a-collapse-panel>
+            </a-collapse>
+          </div>
+          <div v-else-if="turn.status !== 'generating'" class="answer-citations-empty">本轮回答未命中可展开的教材分片来源</div>
           <div v-if="turn.retryable && !pendingBusy" class="turn-actions">
             <a-button size="small" @click="handleRetryTurn(turn)">重试本次提问（复用同一 requestId）</a-button>
           </div>
@@ -291,31 +408,20 @@
     textbookSessionList,
     textbookSessionOpen,
   } from '../AiTextbook.api';
-  import type { TextbookHistoryPage, TextbookSessionView } from '../AiTextbook.api';
+  import type { SourceRef, TextbookChunkDetail, TextbookHit, TextbookHistoryPage, TextbookSessionView, TextbookToolEvent } from '../AiTextbook.api';
 
   /** detail/loading/error 是展开状态，不写回业务数据。 */
-  interface DebugHit {
-    chunkId: string;
-    titlePath?: string;
-    score?: any;
-    sectionId?: string;
-    lessonId?: string;
-    dataHash?: string;
-    /** 折叠面板稳定 key：轮次 + 工具下标 + 分片下标 */
+  interface DebugHit extends TextbookHit {
+    /** 折叠面板稳定 key：轮次 + 工具或最终来源 + 分片下标 */
     uiKey: string;
-    detail: any;
+    detail: TextbookChunkDetail | null;
     loading: boolean;
     error: string;
   }
 
   /** 一次工具调用，字段与后端 SSE tool 事件一致。 */
-  interface DebugTool {
-    toolName: string;
-    arguments?: string;
-    hitCount?: number;
-    resultLength?: number;
+  interface DebugTool extends TextbookToolEvent {
     hits?: DebugHit[];
-    resultPreview?: string;
   }
 
   /** 一轮问答的完整调试信息。 */
@@ -333,6 +439,7 @@
     errorCode: number | null;
     intent: any;
     tools: DebugTool[];
+    citations: DebugHit[] | null;
     /** 服务端终态或历史查询确认的保存状态 */
     persisted: 'unknown' | 'saved' | 'failed';
     replayed: boolean;
@@ -390,6 +497,7 @@
 
   const draft = ref('');
   const turns = ref<DebugTurn[]>([]);
+  const answerCitations = computed(() => Object.fromEntries(turns.value.map((turn) => [turn.rowKey, collectTurnCitations(turn)])));
   /** 正在接收回答流：流中禁止切换会话、删除、切知识库 */
   const streaming = ref(false);
   const historyTotal = ref(0);
@@ -1007,6 +1115,7 @@
       errorCode: null,
       intent: view?.intent ?? null,
       tools,
+      citations: Array.isArray(view?.citations) ? attachCitationUiState(view.citations, rowKey) : null,
       // 能查出来的轮次都已入库：失败轮次的问题与失败状态同样已存，只有 generating 状态未定
       persisted: status === 'generating' ? 'unknown' : 'saved',
       replayed: false,
@@ -1023,6 +1132,7 @@
     if (Array.isArray(tool?.hits)) {
       tool.hits = tool.hits.map((hit: any, hitIndex: number) => ({
         ...hit,
+        ref: hit.ref || hit.dataHash,
         uiKey: `${rowKey}-tool${toolIndex}-hit${hitIndex}`,
         detail: null,
         loading: false,
@@ -1033,6 +1143,33 @@
       }
     }
     return tool as DebugTool;
+  }
+
+  function attachCitationUiState(hits: TextbookHit[], rowKey: string): DebugHit[] {
+    return hits.map((hit, index) => ({
+      ...hit,
+      ref: hit.ref || (hit as any).dataHash,
+      uiKey: `${rowKey}-citation${index}`,
+      detail: null,
+      loading: false,
+      error: '',
+    }));
+  }
+
+  function collectTurnCitations(turn: DebugTurn): DebugHit[] {
+    const hits = turn.citations ?? turn.tools.flatMap((tool) => tool.hits || []);
+    const uniqueHits = new Map<string, DebugHit>();
+    for (const hit of hits) {
+      if (!hit.chunkId) continue;
+      const key = JSON.stringify([hit.importId || '', hit.chunkId]);
+      const previous = uniqueHits.get(key);
+      if (!previous || hitScore(hit) > hitScore(previous)) uniqueHits.set(key, hit);
+    }
+    return Array.from(uniqueHits.values()).sort((first, second) => hitScore(second) - hitScore(first));
+  }
+
+  function hitScore(hit: TextbookHit): number {
+    return typeof hit.score === 'number' && Number.isFinite(hit.score) ? hit.score : -Infinity;
   }
 
   /** 历史只应用到发起请求的活动会话。 */
@@ -1129,6 +1266,7 @@
       errorCode: null,
       intent: null,
       tools: [],
+      citations: null,
       persisted: 'unknown',
       replayed: false,
       streaming: true,
@@ -1203,6 +1341,7 @@
     turn.errorCode = null;
     turn.intent = null;
     turn.tools = [];
+    turn.citations = null;
     turn.persisted = 'unknown';
     turn.replayed = false;
     turn.retryable = false;
@@ -1397,6 +1536,7 @@
     if (typeof payload.answer === 'string') {
       turn.answer = payload.answer;
     }
+    turn.citations = Array.isArray(payload.citations) ? attachCitationUiState(payload.citations, turn.rowKey) : null;
     if (payload.persist === 'saved' || payload.persist === 'failed') {
       turn.persisted = payload.persist;
     }
@@ -1576,8 +1716,40 @@
   }
 
   function formatArgs(args: any) {
-    const text = String(args || '');
-    return text.length > 120 ? text.slice(0, 120) + '…' : text;
+    let parsed = args;
+    if (typeof args === 'string') {
+      try {
+        parsed = JSON.parse(args);
+      } catch {
+        return args || '未提供查询参数';
+      }
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return asText(parsed) || '未提供查询参数';
+    const labels: Record<string, string> = { query: '查询', keyword: '关键词', sectionId: '章节' };
+    const keys = [...Object.keys(labels).filter((key) => key in parsed), ...Object.keys(parsed).filter((key) => !(key in labels))];
+    return (
+      keys.map((key) => `${labels[key] || key}：${typeof parsed[key] === 'string' ? parsed[key] : JSON.stringify(parsed[key])}`).join('\n') ||
+      '未提供查询参数'
+    );
+  }
+
+  function toolModeLabel(mode: string) {
+    const labels: Record<string, string> = {
+      graph_guided: '图谱精准缩圈',
+      graph_plus_global: '图谱+全库兜底',
+      global_fallback: '全库兜底',
+      search: '子树召回',
+      sequential: '顺序通读',
+    };
+    return labels[mode] || mode;
+  }
+
+  function toolSummary(tool: DebugTool) {
+    if (tool.step?.summary) return tool.step.summary;
+    if (tool.hitCount != null) return `命中 ${tool.hitCount} 条分片`;
+    if (tool.resultPreview) return tool.resultPreview;
+    if (tool.resultLength != null) return `返回 ${tool.resultLength} 字节结果`;
+    return '工具已完成，未返回结果摘要';
   }
 
   /** 分片正文使用活动会话的绑定知识库，不使用临时选择。 */
@@ -1592,7 +1764,7 @@
     hit.loading = true;
     hit.error = '';
     try {
-      const detail = await textbookChunkDetail({ knowledgeId, chunkId: hit.chunkId });
+      const detail = await textbookChunkDetail({ knowledgeId, chunkId: hit.chunkId, ...(hit.importId ? { importId: hit.importId } : {}) });
       if (isScopeAlive(scope)) hit.detail = detail;
     } catch (error) {
       if (isScopeAlive(scope)) hit.error = readErrorMessage(error, '查询分片失败');
@@ -1602,13 +1774,39 @@
   }
 
   /** 折叠面板展开时，为刚展开的分片拉正文，已加载过的会跳过 */
-  function handleHitExpand(tool: DebugTool, keys: any) {
+  function handleHitExpand(hits: DebugHit[], keys: any) {
     const expanded = new Set((Array.isArray(keys) ? keys : [keys]).map((key) => String(key)));
-    for (const hit of tool.hits || []) {
-      if (expanded.has(hit.uiKey)) {
-        loadHitDetail(hit);
-      }
+    return Promise.all(hits.filter((hit) => expanded.has(hit.uiKey)).map((hit) => loadHitDetail(hit)));
+  }
+
+  function sourceTextParts(source: SourceRef) {
+    const text = source.text ?? '';
+    const { startOffset, endOffset } = source;
+    const isBoundary = (offset: number) => {
+      const previous = text.charCodeAt(offset - 1);
+      const current = text.charCodeAt(offset);
+      return !(previous >= 0xd800 && previous <= 0xdbff && current >= 0xdc00 && current <= 0xdfff);
+    };
+    if (
+      !Number.isInteger(startOffset) ||
+      !Number.isInteger(endOffset) ||
+      startOffset < 0 ||
+      startOffset >= endOffset ||
+      endOffset > text.length ||
+      !isBoundary(startOffset) ||
+      !isBoundary(endOffset)
+    ) {
+      return { before: text, match: '', after: '' };
     }
+    let previewStart = Math.max(0, startOffset - 80);
+    let previewEnd = Math.min(text.length, endOffset + 80);
+    if (!isBoundary(previewStart)) previewStart--;
+    if (!isBoundary(previewEnd)) previewEnd++;
+    return {
+      before: (previewStart > 0 ? '…' : '') + text.slice(previewStart, startOffset),
+      match: text.slice(startOffset, endOffset),
+      after: text.slice(endOffset, previewEnd) + (previewEnd < text.length ? '…' : ''),
+    };
   }
 
   // ==================== 生命周期与外部变化 ====================
@@ -1984,14 +2182,74 @@
   .tool-item {
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: 8px;
-    padding: 4px 0;
+    margin-bottom: 10px;
     font-size: 12px;
     min-width: 0;
+
+    :deep(.ant-tag) {
+      margin-inline-end: 0;
+    }
+  }
+
+  .tool-step-number {
+    padding: 2px 8px;
+    border-radius: 4px;
+    background: #f0f5ff;
+    color: #2f54eb;
+    font-weight: 600;
+  }
+
+  .tool-action {
+    color: #1d2025;
+    font-size: 13px;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+
+  .tool-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    margin-top: 8px;
+    font-size: 12px;
+    line-height: 1.8;
+    overflow-wrap: anywhere;
+  }
+
+  .tool-row-label {
+    flex: 0 0 96px;
+    color: #8f959e;
+  }
+
+  .tool-entities {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    min-width: 0;
+
+    :deep(.ant-tag) {
+      max-width: 100%;
+      margin-inline-end: 0;
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+  }
+
+  .tool-evidence-list {
+    min-width: 0;
+    margin: 0;
+    padding-left: 16px;
+    color: #475467;
   }
 
   .tool-block {
+    padding: 12px;
     margin-bottom: 8px;
+    border: 1px solid #e8edf3;
+    border-radius: 6px;
+    background: #fff;
   }
 
   .tool-block:last-child {
@@ -1999,42 +2257,36 @@
   }
 
   .tool-hits {
-    margin: 2px 0 4px 4px;
+    margin-top: 12px;
+    border-top: 1px solid #f0f0f0;
   }
 
-  .tool-args {
+  .tool-args,
+  .tool-result {
     color: #475467;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    white-space: pre-wrap;
     flex: 1;
     min-width: 0;
   }
 
-  .tool-result {
-    color: #8f959e;
-    flex-shrink: 0;
+  .answer-citations {
+    margin-bottom: 8px;
+    border: 1px solid #e8edf3;
+    border-radius: 6px;
   }
 
-  .tool-preview {
-    display: flex;
-    gap: 6px;
-    margin-top: 4px;
-    padding: 6px 8px;
-    background: #f7f8fa;
-    border-radius: 4px;
+  .answer-citations-title {
+    padding: 8px 12px 0;
     font-size: 12px;
-    line-height: 1.6;
-  }
-
-  .tool-preview-name {
-    color: #8f959e;
-    flex-shrink: 0;
-  }
-
-  .tool-preview-text {
+    font-weight: 600;
     color: #475467;
-    word-break: break-all;
+  }
+
+  .answer-citations-empty {
+    margin: 4px 0 8px;
+    font-size: 12px;
+    line-height: 1.8;
+    color: #8f959e;
   }
 
   .citation-content.hint {
@@ -2063,6 +2315,28 @@
     font-size: 12px;
     color: #8f959e;
     margin-bottom: 8px;
+    overflow-wrap: anywhere;
+  }
+
+  .source-refs {
+    margin-top: 12px;
+  }
+
+  .source-refs-title {
+    margin-bottom: 8px;
+    font-size: 12px;
+    font-weight: 600;
+  }
+
+  .source-ref {
+    margin-bottom: 8px;
+    padding-left: 8px;
+    border-left: 2px solid #d6e4ff;
+  }
+
+  .source-ref-text mark {
+    color: #1d2025;
+    background: #fff1b8;
   }
 
   .citation-content {

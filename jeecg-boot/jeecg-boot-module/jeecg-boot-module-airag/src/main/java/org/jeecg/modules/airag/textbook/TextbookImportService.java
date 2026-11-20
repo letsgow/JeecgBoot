@@ -12,14 +12,10 @@ import org.jeecg.ai.factory.AiModelFactory;
 import org.jeecg.modules.airag.llm.entity.AiragModel;
 import org.jeecg.modules.airag.llm.handler.EmbeddingHandler;
 
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.sql.*;
 import java.util.*;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 import static dev.langchain4j.store.embedding.filter.MetadataFilterBuilder.metadataKey;
 
@@ -204,12 +200,20 @@ public final class TextbookImportService implements AutoCloseable {
     }
 
     public Map<String, Object> importBundle(TextbookParser.Bundle bundle) throws Exception {
+        acquireLock();
+        try {
+            return importBundleLocked(bundle);
+        } finally {
+            execute("SELECT RELEASE_LOCK(?)", lockName);
+        }
+    }
+
+    private Map<String, Object> importBundleLocked(TextbookParser.Bundle bundle) throws Exception {
         if (bundle.chunks().isEmpty()) throw new IllegalArgumentException("没有可向量化正文");
         Set<String> textbooks = new TreeSet<>();
         bundle.lessons().forEach(lesson -> textbooks.add(lesson.textbookId()));
         if (textbooks.size() != 1) throw new IllegalArgumentException("单次导入必须属于同一本教材");
         String textbookId = textbooks.iterator().next();
-        acquireLock();
         String runId = UUID.randomUUID().toString();
         boolean runCreated = false;
         try {
@@ -259,11 +263,10 @@ public final class TextbookImportService implements AutoCloseable {
                             .put("sectionId", section.id()).put("chunkId", chunk.id())
                             .put("titlePath", section.titlePath()).put("modelKey", modelKey)
                             .put("startOffset", chunk.startOffset()).put("endOffset", chunk.endOffset());
-                    if (section.dataHash() != null) metadata.put("dataHash", section.dataHash());
-                    // 分片边界在解析阶段已按「先剥离 {data-hash} 锚点」计算；
-                    // MySQL 分片正文保留锚点 id，写入向量库的文本在此再去掉锚点标记。
+                    if (section.ref() != null) metadata.put("ref", section.ref());
                     return TextSegment.from(section.titlePath() + "\n\n"
-                            + TextbookParser.stripDataHash(chunk.content()), metadata);
+                            + (lesson.blocksJson() != null ? chunk.content()
+                            : TextbookParser.stripDataHash(chunk.content())), metadata);
                 }).toList();
                 List<Embedding> vectors = embeddingModel.embedAll(segments).content();
                 if (vectors.size() != batch.size() || vectors.stream().anyMatch(v -> v.vector().length != dimension)) {
@@ -299,23 +302,22 @@ public final class TextbookImportService implements AutoCloseable {
                 }
             }
             throw e;
-        } finally {
-            execute("SELECT RELEASE_LOCK(?)", lockName);
         }
     }
 
     private void saveBundle(String runId, TextbookParser.Bundle bundle) throws SQLException {
-        batch("INSERT INTO airag_textbook_lesson (import_id,id,textbook_id,unit_id,lesson_id,filename,markdown)"
-                        + " VALUES (?,?,?,?,?,?,?)", bundle.lessons().stream().map(l -> new Object[]{runId,
-                        l.id(), l.textbookId(), l.unitId(), l.lessonId(), l.filename(), l.markdown()}).toList());
-        batch("INSERT INTO airag_textbook_section (import_id,id,lesson_record_id,data_hash,title,level,parent_id,"
-                        + "ordinal,start_offset,end_offset,content,title_path) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
-                bundle.sections().stream().map(s -> new Object[]{runId, s.id(), s.lessonRecordId(), s.dataHash(),
+        batch("INSERT INTO airag_textbook_lesson (import_id,id,textbook_id,unit_id,lesson_id,filename,markdown,blocks_json)"
+                        + " VALUES (?,?,?,?,?,?,?,?)", bundle.lessons().stream().map(l -> new Object[]{runId,
+                        l.id(), l.textbookId(), l.unitId(), l.lessonId(), l.filename(), l.markdown(), l.blocksJson()}).toList());
+        batch("INSERT INTO airag_textbook_section (import_id,id,lesson_record_id,source_ref,title,level,parent_id,"
+                        + "ordinal,start_offset,end_offset,content,title_path,heading_block_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                bundle.sections().stream().map(s -> new Object[]{runId, s.id(), s.lessonRecordId(), s.ref(),
                         s.title(), s.level(), s.parentId(), s.ordinal(), s.startOffset(), s.endOffset(), s.content(),
-                        s.titlePath()}).toList());
-        batch("INSERT INTO airag_textbook_chunk (import_id,id,section_id,ordinal,start_offset,end_offset,content)"
-                        + " VALUES (?,?,?,?,?,?,?)", bundle.chunks().stream().map(c -> new Object[]{runId, c.id(),
-                        c.sectionId(), c.ordinal(), c.startOffset(), c.endOffset(), c.content()}).toList());
+                        s.titlePath(), s.headingBlockId()}).toList());
+        batch("INSERT INTO airag_textbook_chunk (import_id,id,section_id,ordinal,start_offset,end_offset,content,source_refs)"
+                        + " VALUES (?,?,?,?,?,?,?,?)", bundle.chunks().stream().map(c -> new Object[]{runId, c.id(),
+                        c.sectionId(), c.ordinal(), c.startOffset(), c.endOffset(), c.content(),
+                        c.sourceRefs() == null ? null : com.alibaba.fastjson2.JSON.toJSONString(c.sourceRefs())}).toList());
         JSONObject graph = JSON.parseObject(bundle.graphJson());
         batch("INSERT INTO airag_textbook_graph_entity (import_id,id,payload) VALUES (?,?,?)",
                 graph.getJSONArray("entities").stream().map(e -> new Object[]{runId,
@@ -327,8 +329,8 @@ public final class TextbookImportService implements AutoCloseable {
                             r.toJSONString()};
                 }).toList());
         batch("INSERT INTO airag_textbook_graph_link (import_id,entity_id,section_id,textbook_id,unit_id,lesson_id,"
-                        + "data_hash,status) VALUES (?,?,?,?,?,?,?,?)", bundle.graphLinks().stream().map(l -> new Object[]{
-                        runId, l.entityId(), l.sectionId(), l.textbookId(), l.unitId(), l.lessonId(), l.dataHash(), l.status()}).toList());
+                        + "source_ref,status) VALUES (?,?,?,?,?,?,?,?)", bundle.graphLinks().stream().map(l -> new Object[]{
+                        runId, l.entityId(), l.sectionId(), l.textbookId(), l.unitId(), l.lessonId(), l.ref(), l.status()}).toList());
     }
 
     /**
@@ -383,10 +385,20 @@ public final class TextbookImportService implements AutoCloseable {
     }
 
     private void verifyContent(String runId, long expectedChunks) throws SQLException {
+        TextbookParser.Bundle snapshot = blockSnapshot(runId);
+        Map<String, TextbookParser.Section> expectedSections = new HashMap<>();
+        Map<String, TextbookParser.Chunk> expectedBlockChunks = new HashMap<>();
+        if (snapshot != null) {
+            snapshot.sections().forEach(section -> expectedSections.put(section.id(), section));
+            snapshot.chunks().forEach(chunk -> expectedBlockChunks.put(chunk.id(), chunk));
+            verifyBlockSections(runId, expectedSections);
+        }
+        Set<String> checkedBlockChunks = new HashSet<>();
         long checked = 0;
         try (PreparedStatement statement = connection().prepareStatement("SELECT c.start_offset chunk_start,c.end_offset chunk_end,"
-                + "c.content chunk_content,s.start_offset section_start,s.end_offset section_end,s.content section_content,"
-                + "l.markdown FROM airag_textbook_chunk c JOIN airag_textbook_section s"
+                + "c.id chunk_id,c.ordinal,c.source_refs,c.content chunk_content,s.id section_id,"
+                + "s.start_offset section_start,s.end_offset section_end,s.content section_content,"
+                + "l.markdown,l.blocks_json FROM airag_textbook_chunk c JOIN airag_textbook_section s"
                 + " ON s.import_id=c.import_id AND s.id=c.section_id JOIN airag_textbook_lesson l"
                 + " ON l.import_id=s.import_id AND l.id=s.lesson_record_id WHERE c.import_id=?")) {
             statement.setString(1, runId);
@@ -395,24 +407,133 @@ public final class TextbookImportService implements AutoCloseable {
                     String markdown = rows.getString("markdown");
                     String body = rows.getString("section_content");
                     String chunk = rows.getString("chunk_content");
-                    int ss = rows.getInt("section_start"), se = rows.getInt("section_end");
                     int cs = rows.getInt("chunk_start"), ce = rows.getInt("chunk_end");
-                    if (ss < 0 || se < ss || se > markdown.length() || cs < 0 || ce < cs || ce > body.length()
-                            || !markdown.substring(ss, se).equals(body) || !body.substring(cs, ce).equals(chunk)) {
-                        throw new IllegalStateException("教材正文与保存的位置范围不一致");
+                    if (rows.getString("blocks_json") != null) {
+                        String chunkId = rows.getString("chunk_id");
+                        TextbookParser.Chunk expected = expectedBlockChunks.get(chunkId);
+                        if (expected == null || rows.getInt("ordinal") != expected.ordinal()) {
+                            throw new IllegalStateException("教材块分片序号与正式快照不一致");
+                        }
+                        verifyBlockChunk(expectedSections.get(rows.getString("section_id")),
+                                expected, body, chunk, cs, ce, rows.getString("source_refs"));
+                        checkedBlockChunks.add(chunkId);
+                    } else {
+                        int ss = rows.getInt("section_start"), se = rows.getInt("section_end");
+                        if (markdown == null || ss < 0 || se < ss || se > markdown.length() || cs < 0 || ce < cs
+                                || ce > body.length() || !markdown.substring(ss, se).equals(body)
+                                || !body.substring(cs, ce).equals(chunk)) {
+                            throw new IllegalStateException("教材正文与保存的位置范围不一致");
+                        }
                     }
                     checked++;
                 }
             }
+        }
+        if (!checkedBlockChunks.equals(expectedBlockChunks.keySet())) {
+            throw new IllegalStateException("教材块分片与正式快照不一致");
         }
         if (checked != expectedChunks) throw new IllegalStateException("教材分片存在缺失的标题或课时关联");
         long invalidLinks = scalar("SELECT COUNT(*) FROM airag_textbook_graph_link g"
                 + " LEFT JOIN airag_textbook_section s ON s.import_id=g.import_id AND s.id=g.section_id"
                 + " LEFT JOIN airag_textbook_lesson l ON l.import_id=s.import_id AND l.id=s.lesson_record_id"
                 + " WHERE g.import_id=? AND g.status='matched' AND (s.id IS NULL OR l.id IS NULL"
-                + " OR NOT (g.data_hash <=> s.data_hash) OR NOT (g.textbook_id <=> l.textbook_id)"
+                + " OR (l.blocks_json IS NULL AND NOT (g.source_ref <=> s.source_ref))"
+                + " OR NOT (g.textbook_id <=> l.textbook_id)"
                 + " OR NOT (g.unit_id <=> l.unit_id) OR NOT (g.lesson_id <=> l.lesson_id))", runId);
         if (invalidLinks != 0) throw new IllegalStateException("图谱正文映射未保留正确业务 ID 或锚点");
+        if (snapshot != null) {
+            Map<String, Set<String>> blockRefs;
+            try {
+                blockRefs = TextbookParser.sectionBlockRefs(snapshot.lessons());
+            } catch (java.io.IOException error) {
+                throw new IllegalStateException("正式教材块锚点无法重建", error);
+            }
+            try (PreparedStatement statement = connection().prepareStatement("SELECT g.section_id,g.source_ref"
+                    + " FROM airag_textbook_graph_link g JOIN airag_textbook_section s"
+                    + " ON s.import_id=g.import_id AND s.id=g.section_id JOIN airag_textbook_lesson l"
+                    + " ON l.import_id=s.import_id AND l.id=s.lesson_record_id"
+                    + " WHERE g.import_id=? AND g.status='matched' AND l.blocks_json IS NOT NULL")) {
+                statement.setString(1, runId);
+                try (ResultSet rows = statement.executeQuery()) {
+                    while (rows.next()) {
+                        String sectionId = rows.getString("section_id");
+                        String ref = rows.getString("source_ref");
+                        TextbookParser.Section section = expectedSections.get(sectionId);
+                        if (section == null || (!Objects.equals(ref, section.ref())
+                                && (ref == null || !blockRefs.getOrDefault(sectionId, Set.of()).contains(ref)))) {
+                            throw new IllegalStateException("图谱正文映射未保留正确业务 ID 或锚点");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private TextbookParser.Bundle blockSnapshot(String runId) throws SQLException {
+        List<TextbookSourceInput> lessons = new ArrayList<>();
+        Map<String, List<String>> identities = new HashMap<>();
+        try (PreparedStatement statement = connection().prepareStatement("SELECT id,filename,blocks_json,textbook_id,unit_id,lesson_id"
+                + " FROM airag_textbook_lesson WHERE import_id=? AND blocks_json IS NOT NULL")) {
+            statement.setString(1, runId);
+            try (ResultSet rows = statement.executeQuery()) {
+                while (rows.next()) {
+                    lessons.add(new TextbookSourceInput(rows.getString("filename"), rows.getString("blocks_json")));
+                    identities.put(rows.getString("id"), Arrays.asList(rows.getString("textbook_id"),
+                            rows.getString("unit_id"), rows.getString("lesson_id")));
+                }
+            }
+        }
+        if (lessons.isEmpty()) return null;
+        try {
+            TextbookParser.Bundle bundle = new TextbookParser().parseBlocks(lessons, "{\"entities\":[],\"relations\":[]}");
+            for (TextbookParser.Lesson lesson : bundle.lessons()) {
+                if (!List.of(lesson.textbookId(), lesson.unitId(), lesson.lessonId()).equals(identities.get(lesson.id()))) {
+                    throw new IllegalStateException("正式 lesson 的业务身份与块 JSON 不一致");
+                }
+            }
+            return bundle;
+        } catch (java.io.IOException error) {
+            throw new IllegalStateException("正式教材块 JSON 无法重建", error);
+        }
+    }
+
+    private void verifyBlockSections(String runId, Map<String, TextbookParser.Section> expected) throws SQLException {
+        Set<String> checked = new HashSet<>();
+        try (PreparedStatement statement = connection().prepareStatement("SELECT s.id,s.lesson_record_id,s.title,s.title_path,"
+                + "s.level,s.parent_id,s.ordinal,s.content,s.heading_block_id,s.source_ref,"
+                + "s.start_offset,s.end_offset FROM airag_textbook_section s JOIN airag_textbook_lesson l"
+                + " ON l.import_id=s.import_id AND l.id=s.lesson_record_id WHERE s.import_id=? AND l.blocks_json IS NOT NULL")) {
+            statement.setString(1, runId);
+            try (ResultSet rows = statement.executeQuery()) {
+                while (rows.next()) {
+                    String sectionId = rows.getString("id");
+                    TextbookParser.Section section = expected.get(sectionId);
+                    if (section == null || !section.content().equals(rows.getString("content"))
+                            || !section.lessonRecordId().equals(rows.getString("lesson_record_id"))
+                            || !section.title().equals(rows.getString("title"))
+                            || !section.titlePath().equals(rows.getString("title_path"))
+                            || !Objects.equals(section.parentId(), rows.getString("parent_id"))
+                            || section.level() != rows.getInt("level") || section.ordinal() != rows.getInt("ordinal")
+                            || !Objects.equals(section.headingBlockId(), rows.getString("heading_block_id"))
+                            || !Objects.equals(section.ref(), rows.getString("source_ref"))
+                            || rows.getObject("start_offset") != null || rows.getObject("end_offset") != null) {
+                        throw new IllegalStateException("教材章节与正式块快照不一致");
+                    }
+                    checked.add(sectionId);
+                }
+            }
+        }
+        if (!checked.equals(expected.keySet())) throw new IllegalStateException("教材正式块章节存在缺失");
+    }
+
+    static void verifyBlockChunk(TextbookParser.Section section, TextbookParser.Chunk expected,
+                                 String body, String content, int start, int end, String refsJson) {
+        if (section == null || expected == null || !expected.sectionId().equals(section.id())
+                || !section.content().equals(body) || start != expected.startOffset() || end != expected.endOffset()
+                || !expected.content().equals(content) || !body.substring(start, end).equals(content)
+                || !Objects.equals(sourceRefs(com.alibaba.fastjson2.JSON.toJSONString(expected.sourceRefs())), sourceRefs(refsJson))) {
+            throw new IllegalStateException("教材分片正文或来源范围与正式块快照不一致");
+        }
     }
 
     private Map<String, Long> graphLinkStates(String runId) throws SQLException {
@@ -499,17 +620,17 @@ public final class TextbookImportService implements AutoCloseable {
 
     private List<Map<String, Object>> coverageBySection(String runId) throws SQLException {
         List<Map<String, Object>> result = new ArrayList<>();
-        try (PreparedStatement statement = connection().prepareStatement("SELECT s.title_path,s.data_hash,"
+        try (PreparedStatement statement = connection().prepareStatement("SELECT s.title_path,s.source_ref,"
                 + "COUNT(DISTINCT g.entity_id) n FROM airag_textbook_section s"
                 + " JOIN airag_textbook_graph_link g ON g.import_id=s.import_id AND g.section_id=s.id"
-                + " AND g.status='matched' WHERE s.import_id=? GROUP BY s.id,s.title_path,s.data_hash"
+                + " AND g.status='matched' WHERE s.import_id=? GROUP BY s.id,s.title_path,s.source_ref"
                 + " ORDER BY n DESC, s.title_path LIMIT 20")) {
             statement.setString(1, runId);
             try (ResultSet rows = statement.executeQuery()) {
                 while (rows.next()) {
                     Map<String, Object> item = new LinkedHashMap<>();
                     item.put("titlePath", rows.getString("title_path"));
-                    item.put("dataHash", rows.getString("data_hash"));
+                    item.put("ref", rows.getString("source_ref"));
                     item.put("entities", rows.getLong("n"));
                     result.add(item);
                 }
@@ -736,6 +857,59 @@ public final class TextbookImportService implements AutoCloseable {
         return query().getEntitiesBySection(sectionId);
     }
 
+    public Map<String, Object> searchByGraphForTool(String query, int topK) throws Exception {
+        return searchByGraphForTool(query, topK, null);
+    }
+
+    public Map<String, Object> searchByGraphForTool(String query, int topK,
+                                                  TextbookToolBuilder.HitReporter reporter) throws Exception {
+        if (query == null || query.isBlank() || query.length() > 2000) {
+            throw new IllegalArgumentException("检索问题长度应为1至2000字符");
+        }
+        int limit = topK <= 0 ? 5 : Math.min(topK, 50);
+        TextbookQueryService queryService = query();
+        Map<String, Object> graph = queryService.searchGraph(query, 10, 16);
+        Set<String> expandedSectionIds = new LinkedHashSet<>();
+        for (Object sectionId : (List<?>) graph.get("sectionIds")) {
+            String id = String.valueOf(sectionId);
+            if (!expandedSectionIds.contains(id)) expandedSectionIds.addAll(queryService.collectSectionIds(id));
+        }
+        Map<String, Map<String, Object>> merged = new LinkedHashMap<>();
+        if (!expandedSectionIds.isEmpty()) {
+            for (Map<String, Object> hit : search(query, new ArrayList<>(expandedSectionIds), limit)) {
+                merged.putIfAbsent(String.valueOf(hit.get("chunkId")), hit);
+            }
+        }
+        boolean supplementGlobal = expandedSectionIds.isEmpty() || merged.size() < Math.min(3, limit);
+        if (supplementGlobal) {
+            for (Map<String, Object> hit : search(query, null, limit)) {
+                merged.putIfAbsent(String.valueOf(hit.get("chunkId")), hit);
+            }
+        }
+        List<Map<String, Object>> hits = merged.values().stream().limit(limit).toList();
+        if (reporter != null && !hits.isEmpty()) reporter.report("searchByGraph", hits);
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("mode", expandedSectionIds.isEmpty() ? "global_fallback"
+                : supplementGlobal ? "graph_plus_global" : "graph_guided");
+        result.put("entities", compactGraphItems(graph.get("entities"), List.of("name", "description", "sectionTitlePaths")));
+        result.put("relations", compactGraphItems(graph.get("relations"), List.of("source", "relation", "target")));
+        result.put("hits", hits.stream().map(TextbookToolBuilder::compactHitForTool).toList());
+        return result;
+    }
+
+    private static List<Map<String, Object>> compactGraphItems(Object items, List<String> fields) {
+        List<Map<String, Object>> result = new ArrayList<>();
+        if (items instanceof List<?> values) {
+            for (Object value : values) {
+                if (!(value instanceof Map<?, ?> item)) continue;
+                Map<String, Object> compact = new LinkedHashMap<>();
+                for (String field : fields) compact.put(field, item.get(field));
+                result.add(compact);
+            }
+        }
+        return result;
+    }
+
     /**
      * 读取章节内容，供 getChapterContent 工具使用。
      *
@@ -753,6 +927,16 @@ public final class TextbookImportService implements AutoCloseable {
     /** offset 是顺序正文的字符位置；检索模式不接受续读位置。 */
     public Map<String, Object> getChapterContentForTool(String sectionId, String query, int topK, int offset)
             throws Exception {
+        return getChapterContentForTool(sectionId, query, topK, offset, null);
+    }
+
+    public Map<String, Object> getChapterContentForTool(String sectionId, String query, int topK,
+                                                      TextbookToolBuilder.HitReporter reporter) throws Exception {
+        return getChapterContentForTool(sectionId, query, topK, 0, reporter);
+    }
+
+    public Map<String, Object> getChapterContentForTool(String sectionId, String query, int topK, int offset,
+                                                      TextbookToolBuilder.HitReporter reporter) throws Exception {
         TextbookQueryService queryService = query();
         if (query == null || query.isBlank()) {
             return queryService.readSectionTree(sectionId, offset, TextbookQueryService.READ_BUDGET_CHARS);
@@ -765,6 +949,7 @@ public final class TextbookImportService implements AutoCloseable {
         List<String> sectionIds = queryService.collectSectionIds(sectionId);
         result.put("sectionCount", sectionIds.size());
         List<Map<String, Object>> hits = search(query, sectionIds, topK);
+        if (reporter != null && !hits.isEmpty()) reporter.report("getChapterContent", hits);
         result.put("mode", "search");
         result.put("coverage", "partial");
         result.put("hits", hits.stream().map(TextbookToolBuilder::compactHitForTool).toList());
@@ -789,14 +974,22 @@ public final class TextbookImportService implements AutoCloseable {
      * @param chunkId 分片 ID
      */
     public Map<String, Object> chunkDetail(String chunkId) throws Exception {
+        return chunkDetail(chunkId, null);
+    }
+
+    public Map<String, Object> chunkDetail(String chunkId, String importId) throws Exception {
         if (chunkId == null || chunkId.isBlank()) {
             throw new IllegalArgumentException("分片 ID 不能为空");
         }
-        String runId = activeRunId();
+        String runId = importId == null ? activeRunId() : importId;
+        if (runId.isBlank() || scalar("SELECT COUNT(*) FROM airag_textbook_import"
+                + " WHERE id=? AND knowledge_id=? AND state='COMPLETE'", runId, knowledgeId) != 1) {
+            throw new IllegalArgumentException("导入版本不存在、未发布或不属于当前知识库");
+        }
         try (PreparedStatement statement = connection().prepareStatement(
-                "SELECT c.id chunk_id,c.ordinal,c.content,c.start_offset,c.end_offset,"
-                        + "s.id section_id,s.data_hash,s.title,s.title_path,s.level,"
-                        + "l.textbook_id,l.unit_id,l.lesson_id,l.filename"
+                "SELECT c.id chunk_id,c.ordinal,c.content,c.start_offset,c.end_offset,c.source_refs,"
+                        + "s.id section_id,s.source_ref,s.heading_block_id,s.title,s.title_path,s.level,"
+                        + "l.id lesson_record_id,l.textbook_id,l.unit_id,l.lesson_id,l.filename,l.blocks_json"
                         + " FROM airag_textbook_chunk c"
                         + " JOIN airag_textbook_section s ON s.import_id=c.import_id AND s.id=c.section_id"
                         + " JOIN airag_textbook_lesson l ON l.import_id=s.import_id AND l.id=s.lesson_record_id"
@@ -808,28 +1001,33 @@ public final class TextbookImportService implements AutoCloseable {
                     throw new IllegalArgumentException("分片不存在或不属于当前教材版本：" + chunkId);
                 }
                 Map<String, Object> detail = new LinkedHashMap<>();
+                detail.put("importId", runId);
                 detail.put("chunkId", rows.getString("chunk_id"));
                 detail.put("ordinal", rows.getInt("ordinal"));
                 detail.put("content", rows.getString("content"));
                 detail.put("startOffset", rows.getInt("start_offset"));
                 detail.put("endOffset", rows.getInt("end_offset"));
                 detail.put("sectionId", rows.getString("section_id"));
-                detail.put("dataHash", rows.getString("data_hash"));
+                detail.put("ref", rows.getString("source_ref"));
+                detail.put("headingBlockId", rows.getString("heading_block_id"));
                 detail.put("title", rows.getString("title"));
                 detail.put("titlePath", rows.getString("title_path"));
                 detail.put("level", rows.getInt("level"));
+                detail.put("lessonRecordId", rows.getString("lesson_record_id"));
                 detail.put("textbookId", rows.getString("textbook_id"));
                 detail.put("unitId", rows.getString("unit_id"));
                 detail.put("lessonId", rows.getString("lesson_id"));
                 detail.put("filename", rows.getString("filename"));
+                detail.put("sourceRefs", enrichSourceRefs(rows.getString("source_refs"), rows.getString("blocks_json")));
                 return detail;
             }
         }
     }
 
     private Map<String, Object> readHit(String runId, String chunkId, double score) throws SQLException {
-        try (PreparedStatement statement = connection().prepareStatement("SELECT c.content,c.start_offset,c.end_offset,"
-                + "s.id section_id,s.data_hash,s.title_path,l.textbook_id,l.unit_id,l.lesson_id,l.filename"
+        try (PreparedStatement statement = connection().prepareStatement("SELECT c.content,c.start_offset,c.end_offset,c.source_refs,"
+                + "s.id section_id,s.source_ref,s.heading_block_id,s.title_path,l.id lesson_record_id,"
+                + "l.textbook_id,l.unit_id,l.lesson_id,l.filename"
                 + " FROM airag_textbook_chunk c JOIN airag_textbook_section s ON s.import_id=c.import_id AND s.id=c.section_id"
                 + " JOIN airag_textbook_lesson l ON l.import_id=s.import_id AND l.id=s.lesson_record_id"
                 + " WHERE c.import_id=? AND c.id=?")) {
@@ -842,18 +1040,83 @@ public final class TextbookImportService implements AutoCloseable {
                 hit.put("importId", runId);
                 hit.put("chunkId", chunkId);
                 hit.put("sectionId", rows.getString("section_id"));
+                hit.put("lessonRecordId", rows.getString("lesson_record_id"));
                 hit.put("textbookId", rows.getString("textbook_id"));
                 hit.put("unitId", rows.getString("unit_id"));
                 hit.put("lessonId", rows.getString("lesson_id"));
-                hit.put("dataHash", rows.getString("data_hash"));
+                hit.put("ref", rows.getString("source_ref"));
+                hit.put("headingBlockId", rows.getString("heading_block_id"));
                 hit.put("titlePath", rows.getString("title_path"));
                 hit.put("filename", rows.getString("filename"));
                 hit.put("startOffset", rows.getInt("start_offset"));
                 hit.put("endOffset", rows.getInt("end_offset"));
                 hit.put("content", rows.getString("content"));
+                hit.put("sourceRefs", sourceRefs(rows.getString("source_refs")));
                 return hit;
             }
         }
+    }
+
+    static List<Map<String, Object>> sourceRefs(String json) {
+        if (json == null) return null;
+        try {
+            Object parsed = com.alibaba.fastjson2.JSON.parse(json);
+            if (!(parsed instanceof List<?> sources)) throw new IllegalArgumentException("source_refs 必须是数组");
+            List<Map<String, Object>> result = new ArrayList<>();
+            for (Object source : sources) {
+                if (!(source instanceof Map<?, ?> values) || values.size() != 3
+                        || !(values.get("blockId") instanceof String blockId) || blockId.isBlank()
+                        || !(values.get("startOffset") instanceof Integer start)
+                        || !(values.get("endOffset") instanceof Integer end) || start < 0 || start >= end) {
+                    throw new IllegalArgumentException("source_refs 来源对象不合法");
+                }
+                Map<String, Object> ref = new LinkedHashMap<>();
+                ref.put("blockId", blockId);
+                ref.put("startOffset", start);
+                ref.put("endOffset", end);
+                result.add(ref);
+            }
+            return result;
+        } catch (RuntimeException error) {
+            throw new IllegalStateException("教材分片来源 JSON 不合法", error);
+        }
+    }
+
+    static List<Map<String, Object>> enrichSourceRefs(String refsJson, String blocksJson) {
+        List<Map<String, Object>> refs = sourceRefs(refsJson);
+        if (blocksJson == null) return refs;
+        if (refs == null || refs.isEmpty()) throw new IllegalStateException("块 JSON 分片缺少来源范围");
+        try {
+            com.alibaba.fastjson2.JSONObject lesson = com.alibaba.fastjson2.JSON.parseObject(blocksJson);
+            Map<String, com.alibaba.fastjson2.JSONObject> blocks = new HashMap<>();
+            for (Object value : lesson.getJSONArray("blocks")) {
+                com.alibaba.fastjson2.JSONObject block = (com.alibaba.fastjson2.JSONObject) value;
+                if (blocks.putIfAbsent(block.getString("id"), block) != null) {
+                    throw new IllegalStateException("正式快照存在重复块 ID");
+                }
+            }
+            for (Map<String, Object> ref : refs) {
+                com.alibaba.fastjson2.JSONObject block = blocks.get(ref.get("blockId"));
+                if (block == null || !(block.get("text") instanceof String text)) {
+                    throw new IllegalStateException("来源块不属于正式课时快照");
+                }
+                int start = (Integer) ref.get("startOffset"), end = (Integer) ref.get("endOffset");
+                if (end > text.length() || splitsSurrogate(text, start) || splitsSurrogate(text, end)) {
+                    throw new IllegalStateException("来源范围超出原块或切开 UTF-16 代理对");
+                }
+                ref.put("ref", block.getString("ref"));
+                ref.put("type", block.getString("type"));
+                ref.put("text", text);
+            }
+            return refs;
+        } catch (RuntimeException error) {
+            throw new IllegalStateException("教材正式块来源无法回查", error);
+        }
+    }
+
+    private static boolean splitsSurrogate(String text, int offset) {
+        return offset > 0 && offset < text.length() && Character.isHighSurrogate(text.charAt(offset - 1))
+                && Character.isLowSurrogate(text.charAt(offset));
     }
 
     private void createSchema() throws SQLException {
@@ -868,13 +1131,13 @@ public final class TextbookImportService implements AutoCloseable {
                         + "active_import_id VARCHAR(36) NOT NULL,PRIMARY KEY(knowledge_id,textbook_id))",
                 "airag_textbook_lesson (import_id VARCHAR(36) NOT NULL,id VARCHAR(36) NOT NULL,textbook_id VARCHAR(32) NOT NULL,"
                         + "unit_id VARCHAR(32) NOT NULL,lesson_id VARCHAR(32) NOT NULL,filename VARCHAR(255) NOT NULL,"
-                        + "markdown LONGTEXT NOT NULL,PRIMARY KEY(import_id,id),UNIQUE KEY lesson_identity(import_id,textbook_id,unit_id,lesson_id))",
+                        + "markdown LONGTEXT NULL,blocks_json JSON NULL,PRIMARY KEY(import_id,id),UNIQUE KEY lesson_identity(import_id,textbook_id,unit_id,lesson_id))",
                 "airag_textbook_section (import_id VARCHAR(36) NOT NULL,id VARCHAR(36) NOT NULL,lesson_record_id VARCHAR(36) NOT NULL,"
-                        + "data_hash VARCHAR(128),title TEXT NOT NULL,level INT NOT NULL,parent_id VARCHAR(36),ordinal INT NOT NULL,"
-                        + "start_offset INT NOT NULL,end_offset INT NOT NULL,content LONGTEXT NOT NULL,title_path TEXT NOT NULL,"
+                        + "source_ref VARCHAR(128),heading_block_id VARCHAR(128),title TEXT NOT NULL,level INT NOT NULL,parent_id VARCHAR(36),ordinal INT NOT NULL,"
+                        + "start_offset INT NULL,end_offset INT NULL,content LONGTEXT NOT NULL,title_path TEXT NOT NULL,"
                         + "PRIMARY KEY(import_id,id),KEY lesson_sections(import_id,lesson_record_id))",
                 "airag_textbook_chunk (import_id VARCHAR(36) NOT NULL,id VARCHAR(36) NOT NULL,section_id VARCHAR(36) NOT NULL,"
-                        + "ordinal INT NOT NULL,start_offset INT NOT NULL,end_offset INT NOT NULL,content TEXT NOT NULL,"
+                        + "ordinal INT NOT NULL,start_offset INT NOT NULL,end_offset INT NOT NULL,content TEXT NOT NULL,source_refs JSON NULL,"
                         + "PRIMARY KEY(import_id,id),KEY section_chunks(import_id,section_id))",
                 "airag_textbook_graph_entity (import_id VARCHAR(36) NOT NULL,id VARCHAR(128) NOT NULL,payload LONGTEXT NOT NULL,"
                         + "PRIMARY KEY(import_id,id))",
@@ -882,14 +1145,20 @@ public final class TextbookImportService implements AutoCloseable {
                         + "target_id VARCHAR(128),payload LONGTEXT NOT NULL,PRIMARY KEY(import_id,id))",
                 "airag_textbook_graph_link (id BIGINT AUTO_INCREMENT PRIMARY KEY,import_id VARCHAR(36) NOT NULL,"
                         + "entity_id VARCHAR(128) NOT NULL,section_id VARCHAR(36),textbook_id VARCHAR(32),unit_id VARCHAR(32),"
-                        + "lesson_id VARCHAR(32),data_hash VARCHAR(128),status VARCHAR(24) NOT NULL,KEY import_links(import_id))",
+                        + "lesson_id VARCHAR(32),source_ref VARCHAR(128),status VARCHAR(24) NOT NULL,KEY import_links(import_id))",
                 // 页面「教材 / 知识图谱」分类分开上传的暂存区：构建时才把两类合并成一次导入。
                 "airag_textbook_source (id VARCHAR(36) PRIMARY KEY,knowledge_id VARCHAR(32) NOT NULL,tenant_id VARCHAR(32),"
-                        + "category VARCHAR(16) NOT NULL,filename VARCHAR(255) NOT NULL,textbook_id VARCHAR(32),"
-                        + "unit_id VARCHAR(32),lesson_id VARCHAR(32),content LONGTEXT NOT NULL,create_by VARCHAR(32),"
+                        + "category VARCHAR(16) NOT NULL,filename VARCHAR(255) NOT NULL,textbook_id VARCHAR(32) NOT NULL,"
+                        + "unit_id VARCHAR(32) NOT NULL DEFAULT '',lesson_id VARCHAR(32) NOT NULL DEFAULT '',content LONGTEXT NOT NULL,create_by VARCHAR(32),"
                         + "create_time TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,"
-                        + "UNIQUE KEY source_file(knowledge_id,category,filename),KEY knowledge_category(knowledge_id,category))");
+                        + "UNIQUE KEY source_identity(knowledge_id,category,textbook_id,unit_id,lesson_id),"
+                        + "KEY knowledge_category(knowledge_id,category),KEY knowledge_textbook(knowledge_id,textbook_id,category))");
         for (String definition : definitions) execute("CREATE TABLE IF NOT EXISTS " + definition + suffix);
+        if (scalar("SELECT COUNT(*) FROM information_schema.statistics WHERE table_schema=DATABASE()"
+                + " AND table_name='airag_textbook_source' AND index_name='source_file'") > 0) {
+            throw new IllegalStateException("请先备份并执行 jeecg-boot/db/textbook-block-json-migration.sql，"
+                    + "旧文件名唯一键不支持多教材业务身份覆盖");
+        }
     }
 
     private void acquireLock() throws SQLException {
@@ -987,65 +1256,93 @@ public final class TextbookImportService implements AutoCloseable {
 
     // ==================== 页面「教材 / 知识图谱」分类上传与构建 ====================
 
-    /** 暂存分类：教材 Markdown。 */
+    /** 暂存分类：课时块 JSON。 */
     public static final String SOURCE_CATEGORY_TEXTBOOK = "textbook";
     /** 暂存分类：知识图谱 graph.json。 */
     public static final String SOURCE_CATEGORY_GRAPH = "graph";
 
-    /** 教材 Markdown 文件名：19 位教材ID_19 位单元ID_19 位课时ID.md。 */
-    private static final Pattern SOURCE_FILENAME = Pattern.compile("(\\d{19})_(\\d{19})_(\\d{19})\\.md");
-    private static final String[] SOURCE_ID_KEYS = {"textbookId", "unitId", "lessonId"};
-
     /**
-     * 保存上传的教材 Markdown 源文件。
+     * 保存上传的课时块 JSON。
      *
-     * <p>按「知识库 + 分类 + 文件名」覆盖，重复上传同一课时不会产生多份。
-     * 文件名与 frontmatter 中的三个业务 ID 必须一致，否则拒绝。</p>
+     * <p>按知识库、分类和三个业务 ID 覆盖；文件名只用于展示。</p>
      *
      * @param files 上传的源文件（文件名 + 文本内容）
      * @return 该知识库当前的教材文件清单
      */
     public List<Map<String, Object>> saveTextbookSources(List<TextbookSourceInput> files) throws Exception {
-        if (files == null || files.isEmpty()) throw new IllegalArgumentException("请选择要上传的教材 Markdown 文件");
-        createSchema();
+        if (files == null || files.isEmpty()) throw new IllegalArgumentException("请选择要上传的课时块 JSON 文件");
+        List<TextbookParser.Lesson> lessons = new ArrayList<>();
         for (TextbookSourceInput file : files) {
+            if (file == null) throw new IllegalArgumentException("教材文件不能为空");
             String filename = sourceFilename(file.filename());
-            String[] ids = lessonTuple(filename, file.content());
-            execute("INSERT INTO airag_textbook_source (id,knowledge_id,tenant_id,category,filename,textbook_id,"
-                            + "unit_id,lesson_id,content,create_by) VALUES (?,?,?,?,?,?,?,?,?,?)"
-                            + " ON DUPLICATE KEY UPDATE content=VALUES(content),textbook_id=VALUES(textbook_id),"
-                            + "unit_id=VALUES(unit_id),lesson_id=VALUES(lesson_id)",
-                    UUID.randomUUID().toString(), knowledgeId, tenantId, SOURCE_CATEGORY_TEXTBOOK, filename,
-                    ids[0], ids[1], ids[2], file.content(), currentUser());
+            try {
+                lessons.add(TextbookParser.validateBlockSource(new TextbookSourceInput(filename, file.content())));
+            } catch (java.io.IOException error) {
+                throw new IllegalArgumentException(filename + "：" + error.getMessage(), error);
+            }
         }
-        return listSources(SOURCE_CATEGORY_TEXTBOOK);
+        createSchema();
+        acquireLock();
+        try {
+            connection().setAutoCommit(false);
+            try {
+                for (TextbookParser.Lesson lesson : lessons) {
+                    execute("INSERT INTO airag_textbook_source (id,knowledge_id,tenant_id,category,filename,textbook_id,"
+                                    + "unit_id,lesson_id,content,create_by) VALUES (?,?,?,?,?,?,?,?,?,?)"
+                                    + " ON DUPLICATE KEY UPDATE content=VALUES(content),filename=VALUES(filename),create_by=VALUES(create_by)",
+                            UUID.randomUUID().toString(), knowledgeId, tenantId, SOURCE_CATEGORY_TEXTBOOK, lesson.filename(),
+                            lesson.textbookId(), lesson.unitId(), lesson.lessonId(), lesson.blocksJson(), currentUser());
+                }
+                connection().commit();
+            } catch (Exception error) {
+                connection().rollback();
+                throw error;
+            } finally {
+                connection().setAutoCommit(true);
+            }
+            return sourceRows(SOURCE_CATEGORY_TEXTBOOK, null, false);
+        } finally {
+            execute("SELECT RELEASE_LOCK(?)", lockName);
+        }
     }
 
     /**
      * 保存知识图谱 graph.json。
      *
-     * <p>同一知识库只保留一份图谱，重新上传直接覆盖旧内容。</p>
+     * <p>每本教材独立覆盖图谱，不影响其他教材。</p>
      *
      * @param filename 原始文件名，仅用于展示
      * @param content  graph.json 文本
      * @return 保存后的图谱记录
      */
     public Map<String, Object> saveGraphSource(String filename, String content) throws Exception {
-        if (content == null || content.isBlank()) throw new IllegalArgumentException("知识图谱内容不能为空");
-        JSONObject root = JSON.parseObject(content);
-        if (root == null || root.get("entities") == null || root.get("relations") == null) {
-            throw new IllegalArgumentException("知识图谱必须是包含 entities 与 relations 的 JSON 对象");
+        return saveGraphSource(filename, content, null);
+    }
+
+    public Map<String, Object> saveGraphSource(String filename, String content, String textbookId) throws Exception {
+        String graphFilename = basename(filename);
+        if (!graphFilename.toLowerCase(Locale.ROOT).endsWith(".json")) {
+            throw new IllegalArgumentException("知识图谱仅支持 .json 文件");
+        }
+        String resolvedId;
+        try {
+            resolvedId = TextbookParser.resolveGraphTextbookId(content, textbookId);
+        } catch (java.io.IOException error) {
+            throw new IllegalArgumentException(error.getMessage(), error);
         }
         createSchema();
-        execute("DELETE FROM airag_textbook_source WHERE knowledge_id=? AND category=?",
-                knowledgeId, SOURCE_CATEGORY_GRAPH);
-        execute("INSERT INTO airag_textbook_source (id,knowledge_id,tenant_id,category,filename,content,create_by)"
-                        + " VALUES (?,?,?,?,?,?,?)",
-                UUID.randomUUID().toString(), knowledgeId, tenantId, SOURCE_CATEGORY_GRAPH,
-                basename(filename),
-                content, currentUser());
-        List<Map<String, Object>> rows = listSources(SOURCE_CATEGORY_GRAPH);
-        return rows.isEmpty() ? Map.of() : rows.get(0);
+        acquireLock();
+        try {
+            execute("INSERT INTO airag_textbook_source (id,knowledge_id,tenant_id,category,filename,textbook_id,"
+                            + "unit_id,lesson_id,content,create_by) VALUES (?,?,?,?,?,?,?,?,?,?)"
+                            + " ON DUPLICATE KEY UPDATE content=VALUES(content),filename=VALUES(filename),create_by=VALUES(create_by)",
+                    UUID.randomUUID().toString(), knowledgeId, tenantId, SOURCE_CATEGORY_GRAPH,
+                    graphFilename, resolvedId, "", "", content, currentUser());
+            List<Map<String, Object>> rows = sourceRows(SOURCE_CATEGORY_GRAPH, resolvedId, false);
+            return rows.isEmpty() ? Map.of() : rows.get(0);
+        } finally {
+            execute("SELECT RELEASE_LOCK(?)", lockName);
+        }
     }
 
     /**
@@ -1054,8 +1351,28 @@ public final class TextbookImportService implements AutoCloseable {
      * @param category {@link #SOURCE_CATEGORY_TEXTBOOK}、{@link #SOURCE_CATEGORY_GRAPH} 或空（全部）
      */
     public List<Map<String, Object>> listSources(String category) throws SQLException {
+        return listSources(category, null);
+    }
+
+    public List<Map<String, Object>> listSources(String category, String textbookId) throws SQLException {
+        validateSourceFilters(category, textbookId);
         createSchema();
-        return sourceRows(category, false);
+        return sourceRows(category, textbookId, false);
+    }
+
+    public Map<String, Object> sourceDetail(String id) throws SQLException {
+        if (id == null || id.isBlank()) throw new IllegalArgumentException("暂存记录 ID 不能为空");
+        createSchema();
+        try (PreparedStatement statement = connection().prepareStatement(
+                "SELECT id,category,filename,textbook_id,unit_id,lesson_id,CHAR_LENGTH(content) size,create_time,content"
+                        + " FROM airag_textbook_source WHERE knowledge_id=? AND id=?")) {
+            statement.setString(1, knowledgeId);
+            statement.setString(2, id);
+            try (ResultSet result = statement.executeQuery()) {
+                if (!result.next()) throw new IllegalArgumentException("暂存记录不存在或不属于当前知识库");
+                return sourceRow(result, true);
+            }
+        }
     }
 
     /** 删除指定的暂存文件。 */
@@ -1066,85 +1383,133 @@ public final class TextbookImportService implements AutoCloseable {
         List<Object> args = new ArrayList<>();
         args.add(knowledgeId);
         args.addAll(ids);
-        execute("DELETE FROM airag_textbook_source WHERE knowledge_id=? AND id IN (" + placeholders + ")",
-                args.toArray());
+        acquireLock();
+        try {
+            execute("DELETE FROM airag_textbook_source WHERE knowledge_id=? AND id IN (" + placeholders + ")", args.toArray());
+        } finally {
+            execute("SELECT RELEASE_LOCK(?)", lockName);
+        }
     }
 
     /** 清空某分类的暂存文件；category 为空时清空全部。 */
     public void clearSources(String category) throws SQLException {
+        clearSources(category, null);
+    }
+
+    public void clearSources(String category, String textbookId) throws SQLException {
+        validateSourceFilters(category, textbookId);
         createSchema();
-        if (category == null || category.isBlank()) {
-            execute("DELETE FROM airag_textbook_source WHERE knowledge_id=?", knowledgeId);
-        } else {
-            execute("DELETE FROM airag_textbook_source WHERE knowledge_id=? AND category=?", knowledgeId, category);
+        List<Object> args = new ArrayList<>(List.of(knowledgeId));
+        String sql = "DELETE FROM airag_textbook_source WHERE knowledge_id=?";
+        if (category != null && !category.isBlank()) {
+            sql += " AND category=?";
+            args.add(category);
+        }
+        if (textbookId != null) {
+            sql += " AND textbook_id=?";
+            args.add(textbookId);
+        }
+        acquireLock();
+        try {
+            execute(sql, args.toArray());
+        } finally {
+            execute("SELECT RELEASE_LOCK(?)", lockName);
         }
     }
 
     /**
      * 把当前暂存的「教材 + 知识图谱」合并成一个导入版本并构建向量索引。
      *
-     * <p>与命令行不同：这里按页面上的分类分开上传，构建时再合并；
-     * 一次构建只能包含同一本教材，图谱为单份。解析时保留标题行中的
-     * {@code {data-hash="..."}} 锚点：MySQL 分片保留锚点 id，向量文本在
-     * {@link #importBundle} 中剥离。</p>
+     * <p>构建与暂存写操作共用知识库锁；本次教材快照直接从块 JSON 解析。</p>
      */
     public Map<String, Object> buildFromSources() throws Exception {
+        return buildFromSources(null);
+    }
+
+    public Map<String, Object> buildFromSources(String textbookId) throws Exception {
+        validateSourceFilters(null, textbookId);
         createSchema();
-        List<Map<String, Object>> lessons = sourceRows(SOURCE_CATEGORY_TEXTBOOK, true);
-        if (lessons.isEmpty()) throw new IllegalArgumentException("请先上传教材 Markdown 源文件");
-        List<Map<String, Object>> graphs = sourceRows(SOURCE_CATEGORY_GRAPH, true);
-        if (graphs.isEmpty()) throw new IllegalArgumentException("请先上传知识图谱 graph.json");
-        Set<String> textbooks = new TreeSet<>();
-        for (Map<String, Object> lesson : lessons) {
-            textbooks.add(String.valueOf(lesson.get("textbookId")));
-        }
-        if (textbooks.size() != 1) {
-            throw new IllegalArgumentException("一次构建只能包含同一本教材，请清理不属于该教材的文件");
-        }
-        Path directory = Files.createTempDirectory("textbook-build-");
+        acquireLock();
         try {
-            for (Map<String, Object> lesson : lessons) {
-                Files.writeString(directory.resolve(String.valueOf(lesson.get("filename"))),
-                        String.valueOf(lesson.get("content")), StandardCharsets.UTF_8);
+            String selectedId = textbookId;
+            if (selectedId == null) {
+                Set<String> textbooks = new TreeSet<>();
+                sourceRows(null, null, false).forEach(source -> textbooks.add(Objects.toString(source.get("textbookId"), "")));
+                if (textbooks.isEmpty()) throw new IllegalArgumentException("请先上传课时块 JSON 与知识图谱");
+                if (textbooks.size() != 1 || textbooks.contains("")) {
+                    throw new IllegalArgumentException("暂存中有多本教材或未归属来源，请指定 textbookId 并检查迁移");
+                }
+                selectedId = textbooks.iterator().next();
             }
-            Path graphPath = directory.resolve("graph.json");
-            Files.writeString(graphPath, String.valueOf(graphs.get(0).get("content")), StandardCharsets.UTF_8);
-            // 页面导入保留标题行锚点（MySQL 分片保留 id），向量文本在入库前剥离。
-            TextbookParser.Bundle bundle = new TextbookParser(true).parse(directory, graphPath);
-            return importBundle(bundle);
+            List<Map<String, Object>> lessons = sourceRows(SOURCE_CATEGORY_TEXTBOOK, selectedId, true);
+            List<Map<String, Object>> graphs = sourceRows(SOURCE_CATEGORY_GRAPH, selectedId, true);
+            if (lessons.isEmpty()) throw new IllegalArgumentException("请先上传该教材的课时块 JSON 文件");
+            if (graphs.size() != 1) throw new IllegalArgumentException("该教材必须有且仅有一份知识图谱 graph.json");
+            List<TextbookSourceInput> inputs = lessons.stream().map(lesson -> new TextbookSourceInput(
+                    String.valueOf(lesson.get("filename")), String.valueOf(lesson.get("content")))).toList();
+            TextbookParser.Bundle bundle;
+            try {
+                bundle = new TextbookParser().parseBlocks(inputs, String.valueOf(graphs.get(0).get("content")));
+            } catch (java.io.IOException error) {
+                throw new IllegalArgumentException(error.getMessage(), error);
+            }
+            String target = selectedId;
+            if (bundle.lessons().stream().anyMatch(lesson -> !target.equals(lesson.textbookId()))) {
+                throw new IllegalArgumentException("教材暂存身份与 JSON meta 不一致");
+            }
+            return importBundleLocked(bundle);
         } finally {
-            deleteDirectoryQuietly(directory);
+            execute("SELECT RELEASE_LOCK(?)", lockName);
         }
     }
 
-    private List<Map<String, Object>> sourceRows(String category, boolean withContent) throws SQLException {
+    private List<Map<String, Object>> sourceRows(String category, String textbookId, boolean withContent) throws SQLException {
+        validateSourceFilters(category, textbookId);
         boolean filterCategory = category != null && !category.isBlank();
-        String sql = "SELECT id,category,filename,textbook_id,unit_id,lesson_id,CHAR_LENGTH(content) size,create_time"
-                + (withContent ? ",content" : "")
+        String sql = "SELECT id,category,filename,textbook_id,unit_id,lesson_id,CHAR_LENGTH(content) size,create_time,content"
                 + " FROM airag_textbook_source WHERE knowledge_id=?"
                 + (filterCategory ? " AND category=?" : "")
-                + " ORDER BY category,filename";
+                + (textbookId != null ? " AND textbook_id=?" : "")
+                + " ORDER BY category,textbook_id,unit_id,lesson_id,filename";
         List<Map<String, Object>> rows = new ArrayList<>();
         try (PreparedStatement statement = connection().prepareStatement(sql)) {
             statement.setString(1, knowledgeId);
-            if (filterCategory) statement.setString(2, category);
+            int index = 2;
+            if (filterCategory) statement.setString(index++, category);
+            if (textbookId != null) statement.setString(index, textbookId);
             try (ResultSet result = statement.executeQuery()) {
                 while (result.next()) {
-                    Map<String, Object> item = new LinkedHashMap<>();
-                    item.put("id", result.getString("id"));
-                    item.put("category", result.getString("category"));
-                    item.put("filename", result.getString("filename"));
-                    item.put("textbookId", result.getString("textbook_id"));
-                    item.put("unitId", result.getString("unit_id"));
-                    item.put("lessonId", result.getString("lesson_id"));
-                    item.put("size", result.getLong("size"));
-                    item.put("createTime", result.getTimestamp("create_time"));
-                    if (withContent) item.put("content", result.getString("content"));
-                    rows.add(item);
+                    rows.add(sourceRow(result, withContent));
                 }
             }
         }
         return rows;
+    }
+
+    private static Map<String, Object> sourceRow(ResultSet result, boolean withContent) throws SQLException {
+        Map<String, Object> item = new LinkedHashMap<>();
+        item.put("id", result.getString("id"));
+        item.put("category", result.getString("category"));
+        item.put("filename", result.getString("filename"));
+        item.put("textbookId", result.getString("textbook_id"));
+        item.put("unitId", result.getString("unit_id"));
+        item.put("lessonId", result.getString("lesson_id"));
+        item.put("size", result.getLong("size"));
+        item.put("createTime", result.getTimestamp("create_time"));
+        String content = result.getString("content");
+        item.put("contentFormat", sourceContentFormat(result.getString("category"), content));
+        if (withContent) item.put("content", content);
+        return item;
+    }
+
+    private static String sourceContentFormat(String category, String content) {
+        if (SOURCE_CATEGORY_GRAPH.equals(category)) return "graph";
+        try {
+            TextbookParser.validateBlockSource(new TextbookSourceInput("source.json", content));
+            return "blocks";
+        } catch (java.io.IOException error) {
+            return "markdown";
+        }
     }
 
     /** 取文件名（去掉浏览器可能带上的相对路径），空时回退为 graph.json。 */
@@ -1159,29 +1524,20 @@ public final class TextbookImportService implements AutoCloseable {
     private static String sourceFilename(String name) {
         if (name == null || name.isBlank()) throw new IllegalArgumentException("文件名不能为空");
         String filename = basename(name);
-        if (!filename.toLowerCase().endsWith(".md")) {
-            throw new IllegalArgumentException("仅支持 .md 教材文件：" + filename);
+        if (!filename.toLowerCase(Locale.ROOT).matches(".+\\.(json|md)")) {
+            throw new IllegalArgumentException("仅支持 .json 或已转换为块 JSON 的 .md 课时文件：" + filename);
         }
         return filename;
     }
 
-    /** 校验文件名与 frontmatter 中的业务 ID 一致，返回 [textbookId, unitId, lessonId]。 */
-    private static String[] lessonTuple(String filename, String content) {
-        Matcher name = SOURCE_FILENAME.matcher(filename);
-        if (!name.matches()) {
-            throw new IllegalArgumentException(
-                    "教材文件名必须是「19位教材ID_19位单元ID_19位课时ID.md」：" + filename);
+    private static void validateSourceFilters(String category, String textbookId) {
+        if (category != null && !category.isBlank()
+                && !Set.of(SOURCE_CATEGORY_TEXTBOOK, SOURCE_CATEGORY_GRAPH).contains(category)) {
+            throw new IllegalArgumentException("暂存分类必须是 textbook 或 graph");
         }
-        String[] ids = {name.group(1), name.group(2), name.group(3)};
-        String frontmatter = content == null ? "" : content;
-        for (int i = 0; i < ids.length; i++) {
-            if (!frontmatter.contains(SOURCE_ID_KEYS[i] + ": " + ids[i])
-                    && !frontmatter.contains(SOURCE_ID_KEYS[i] + ":" + ids[i])) {
-                throw new IllegalArgumentException(
-                        "文件 " + filename + " 的 frontmatter 缺少或与文件名不一致的 " + SOURCE_ID_KEYS[i]);
-            }
+        if (textbookId != null && !textbookId.matches("\\d{19}")) {
+            throw new IllegalArgumentException("textbookId 必须是 19 位数字字符串");
         }
-        return ids;
     }
 
     /** 取当前登录用户，命令行走不到 Shiro 上下文时返回 null。 */
@@ -1195,22 +1551,6 @@ public final class TextbookImportService implements AutoCloseable {
             // 无安全上下文时（例如命令行）不记录创建人
         }
         return null;
-    }
-
-    /** 递归删除构建用的临时目录，失败只忽略，不影响导入结果。 */
-    private static void deleteDirectoryQuietly(Path directory) {
-        if (directory == null) return;
-        try (var paths = Files.walk(directory)) {
-            paths.sorted(Comparator.reverseOrder()).forEach(path -> {
-                try {
-                    Files.deleteIfExists(path);
-                } catch (Exception ignored) {
-                    // 临时文件删除失败无需处理
-                }
-            });
-        } catch (Exception ignored) {
-            // 目录已不存在等情况直接忽略
-        }
     }
 
     /**

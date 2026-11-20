@@ -24,11 +24,11 @@ import static org.mockito.Mockito.mock;
 class TextbookToolBuilderTest {
 
     @Test
-    void exposesTheFiveRetrievalToolsTheModelCanChooseFrom() {
+    void exposesTheSixRetrievalToolsTheModelCanChooseFrom() {
         Map<ToolSpecification, ToolExecutor> tools = TextbookToolBuilder.buildTools(null);
 
         Set<String> names = tools.keySet().stream().map(ToolSpecification::name).collect(Collectors.toSet());
-        assertEquals(Set.of("searchContent", "getBookOutline", "getChapterContent",
+        assertEquals(Set.of("searchContent", "searchByGraph", "getBookOutline", "getChapterContent",
                 "getChapterEntities", "findSectionByTitle"), names);
     }
 
@@ -54,6 +54,7 @@ class TextbookToolBuilderTest {
 
         Map<String, Set<String>> expectedRequired = Map.of(
                 "searchContent", Set.of("query"),
+                "searchByGraph", Set.of("query"),
                 "getChapterContent", Set.of("sectionId"),
                 "getChapterEntities", Set.of("sectionId"),
                 "findSectionByTitle", Set.of("keyword"));
@@ -100,12 +101,14 @@ class TextbookToolBuilderTest {
         hit.put("titlePath", "认识心理健康 / （1）定义");
         hit.put("sectionId", "sec-1");
         hit.put("lessonId", "lesson-1");
-        hit.put("dataHash", "hash-1");
+        hit.put("ref", "hash-1");
         hit.put("score", 0.93);
         hit.put("importId", "run-1");
         hit.put("chunkId", "chunk-1");
         hit.put("textbookId", "1111111111111111111");
         hit.put("unitId", "2222222222222222222");
+        hit.put("lessonRecordId", "record-1");
+        hit.put("sourceRefs", List.of(Map.of("blockId", "block-1", "startOffset", 0, "endOffset", 4)));
         hit.put("content", "甲".repeat(2000));
 
         Map<String, Object> compact = TextbookToolBuilder.compactHitForTool(hit);
@@ -116,7 +119,7 @@ class TextbookToolBuilderTest {
                 "模型只看这三个字段，多一个标识就多一次串号机会");
         assertFalse(compact.containsKey("chunkId"), "分片 ID 模型用不到，却会和标题错配");
         assertFalse(compact.containsKey("lessonId"), "课时 ID 会诱使模型把它写进引用");
-        assertFalse(compact.containsKey("dataHash"), "锚点标识与正文无关，不应进入模型上下文");
+        assertFalse(compact.containsKey("ref"), "锚点标识与正文无关，不应进入模型上下文");
         assertFalse(compact.containsKey("score"), "相似度是内部排序依据，模型不需要");
         assertFalse(compact.containsKey("importId"), "内部字段不应暴露给模型");
         assertFalse(compact.containsKey("textbookId"), "内部字段不应暴露给模型");
@@ -160,8 +163,12 @@ class TextbookToolBuilderTest {
         hit.put("chunkId", "chunk-1");
         hit.put("sectionId", "sec-1");
         hit.put("titlePath", "认识心理健康 / （1）定义");
+        hit.put("importId", "run-1");
+        hit.put("lessonRecordId", "record-1");
+        hit.put("textbookId", "1111111111111111111");
+        hit.put("unitId", "2222222222222222222");
         hit.put("lessonId", "lesson-1");
-        hit.put("dataHash", "hash-1");
+        hit.put("ref", "hash-1");
         hit.put("score", 0.93);
         hit.put("content", "甲".repeat(1200));
 
@@ -169,10 +176,17 @@ class TextbookToolBuilderTest {
 
         // 调试面板靠这几个字段认出分片，正文由 /chunk 接口按需拉取
         assertEquals("chunk-1", identity.get("chunkId"));
+        assertEquals("run-1", identity.get("importId"));
+        assertEquals("record-1", identity.get("lessonRecordId"));
+        assertEquals("1111111111111111111", identity.get("textbookId"));
+        assertEquals("2222222222222222222", identity.get("unitId"));
+        assertEquals(Set.of("importId", "chunkId", "sectionId", "titlePath", "lessonRecordId",
+                "textbookId", "unitId", "lessonId", "ref", "score"), identity.keySet());
         assertEquals("sec-1", identity.get("sectionId"));
         assertEquals("认识心理健康 / （1）定义", identity.get("titlePath"));
         assertEquals("lesson-1", identity.get("lessonId"));
-        assertEquals("hash-1", identity.get("dataHash"));
+        assertEquals("hash-1", identity.get("ref"));
+        assertFalse(identity.containsKey("dataHash"));
         assertEquals(0.93, identity.get("score"));
         assertFalse(identity.containsKey("content"), "标识里不应带正文，否则 SSE 事件会很大");
     }
@@ -186,7 +200,7 @@ class TextbookToolBuilderTest {
         hit.put("titlePath", "大学生心理健康");
         hit.put("sectionId", "sec-1");
         hit.put("lessonId", "lesson-1");
-        hit.put("dataHash", "hash-1");
+        hit.put("ref", "hash-1");
         hit.put("score", 0.9);
         hit.put("content", "正文");
 

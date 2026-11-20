@@ -78,18 +78,33 @@ class TextbookToolFlowTest {
     @Test
     void queryIsOnlyRecalledWithinTheResolvedSubtreeAndNeverClaimsFullCoverage() throws Exception {
         TextbookImportService service = jdbcService("父正文");
-        doReturn(List.of(Map.of("chunkId", "chunk-child", "sectionId", "child", "titlePath", "标准", "content", "情绪稳定")))
+        Map<String, Object> rawHit = Map.of("chunkId", "chunk-child", "sectionId", "child", "titlePath", "标准",
+                "content", "情绪稳定", "importId", "run-1", "lessonRecordId", "record-1", "sourceRefs",
+                List.of(Map.of("blockId", "body", "ref", "body-ref")));
+        doReturn(List.of(rawHit))
                 .when(service).search("情绪", List.of("parent", "child"), 8);
+        List<Map<String, Object>> reported = new ArrayList<>();
+        List<String> toolNames = new ArrayList<>();
 
-        JSONObject result = JSON.parseObject(execute(service, "getChapterContent",
-                "{\"sectionId\":\"parent\",\"query\":\"情绪\"}"));
+        JSONObject result = JSON.parseObject(TextbookToolBuilder.buildTools(service, (name, hits) -> {
+            toolNames.add(name);
+            reported.addAll(hits);
+        }).entrySet().stream().filter(entry -> "getChapterContent".equals(entry.getKey().name()))
+                .findFirst().orElseThrow().getValue().execute(ToolExecutionRequest.builder()
+                        .name("getChapterContent").arguments("{\"sectionId\":\"parent\",\"query\":\"情绪\"}")
+                        .build(), null));
 
         assertEquals("search", result.getString("mode"));
         assertEquals("partial", result.getString("coverage"));
         JSONObject hit = result.getJSONArray("hits").getJSONObject(0);
         assertEquals("child", hit.getString("sectionId"), "子树内召回的片段要能继续下钻");
         assertEquals("情绪稳定", hit.getString("content"));
-        assertFalse(hit.containsKey("chunkId"), "子树检索结果同样不该把分片 ID 交给模型：" + hit);
+        assertEquals(Set.of("titlePath", "sectionId", "content"), hit.keySet());
+        assertEquals(List.of("getChapterContent"), toolNames);
+        assertEquals(List.of(rawHit), reported);
+        assertSame(rawHit, reported.get(0));
+        assertEquals("run-1", reported.get(0).get("importId"));
+        assertEquals("record-1", reported.get(0).get("lessonRecordId"));
         verify(service).search("情绪", List.of("parent", "child"), 8);
         assertThrows(IllegalArgumentException.class,
                 () -> service.getChapterContentForTool("parent", "情绪", 8, 10));
@@ -121,7 +136,7 @@ class TextbookToolFlowTest {
                 result = rows(List.of(
                         Map.of("id", "parent", "title_path", "认识心理健康", "content", parentContent, "lesson_id", "lesson-1"),
                         Map.of("id", "child", "title_path", "认识心理健康 / 四、大学生心理健康标准", "content", "末节标准", "lesson_id", "lesson-1")));
-            } else if (sql.startsWith("SELECT s.id,s.data_hash")) {
+            } else if (sql.startsWith("SELECT s.id,s.source_ref")) {
                 result = rows(List.of(Map.of("id", "parent", "title_path", "认识心理健康", "title", "认识心理健康",
                         "level", 2, "content", parentContent, "lesson_id", "lesson-1")));
             } else {

@@ -1,6 +1,6 @@
-# 教材 Markdown 命令行导入
+# 教材块 JSON 命令行导入
 
-本工具仅面向 `application-dev.yml` 指定的开发环境，不启动 Web 应用和定时任务，不改动普通文档导入、对话模型调用、原 Markdown 或 graph 文件。需要 Python 3、JDK 17/21 和已缓存项目依赖的 Maven。可通过 `JAVA_HOME` 指定 JDK；macOS 优先查找 21/17。
+本工具仅面向 `application-dev.yml` 指定的开发环境，不启动 Web 应用和定时任务，不改动普通文档导入、输入块 JSON 或 graph 文件。命令行教材入口接受每个 lesson 一份的块 JSON，不接受原始 `.md`，也不生成 Markdown 投影；HTTP 上传入口兼容 `.md`，先转换为相同的块 JSON 再暂存。需要 Python 3、JDK 17/21 和已缓存项目依赖的 Maven。可通过 `JAVA_HOME` 指定 JDK；macOS 优先查找 21/17。
 
 ## 使用
 
@@ -10,7 +10,7 @@
 # 预检查：读取目标知识库和模型配置，解析资料，不建表、不写入、不调用模型
 python3 jeecg-boot/import_textbook.py
 
-# 实际导入：创建新增表，保存原文和图谱，构建向量，校验后发布版本
+# 实际导入：复用教材表，保存块 JSON 和图谱快照，构建向量，校验后发布版本
 python3 jeecg-boot/import_textbook.py --apply
 
 # 核对业务数据与向量数量
@@ -29,9 +29,37 @@ python3 jeecg-boot/import_textbook.py --chat "这一章讲了什么" --app-id 21
 python3 jeecg-boot/import_textbook.py --self-test
 ```
 
-默认知识库是 `2110277173271003137`，资料为工作区的 `doc/markdown` 和 `doc/graph.json`。可以显式传入 `--knowledge-id`、`--markdown-dir`、`--graph` 和 `--config`；配置文件名必须是 `application-dev.yml`。目标知识库必须已存在，不能是个人记忆库。远端向量调用可能产生现有模型服务费用。
+默认知识库是 `2110277173271003137`，资料为工作区的 `doc/blocks` 和 `doc/graph.json`。可以显式传入 `--knowledge-id`、`--blocks-dir`、`--graph` 和 `--config`；配置文件名必须是 `application-dev.yml`。目标知识库必须已存在，不能是个人记忆库。远端向量调用可能产生现有模型服务费用。
 
-工具使用离线 Maven 构建，复用项目已经安装的依赖，不下载新依赖、不更新全局 Maven 配置。常规 Surefire 离线依赖缺失时，`--self-test` 通过已有 JUnit Launcher 执行同样的定向测试，不将未执行或报告异常当作通过。
+```bash
+python3 jeecg-boot/import_textbook.py --knowledge-id 2110277173271003137 \
+  --blocks-dir /path/to/lesson-json --graph /path/to/graph.json
+```
+
+`--markdown-dir` 已弃用，仅作为 `--blocks-dir` 的兼容别名并打印警告；它指向的目录也必须放课时块 JSON，不会启用旧 Markdown 解析。不能同时传这两个参数。文件名只用于展示，业务身份来自 JSON 的 `meta`；一个目录只能包含同一本教材的课时 JSON，图谱必须独立放在 `--graph` 指定的位置。
+
+工具使用离线 Maven 构建，复用项目已经安装的依赖，不下载新依赖、不更新全局 Maven 配置；Maven 不在 PATH 时可复用本地已有的 Maven Wrapper 缓存。运行 classpath 直接读取本次 Maven 编译器的 `compilePath/testPath`，包含 reactor 输出和准确依赖版本，不依赖额外的 dependency 插件，也不混用所有本地 jar。`--self-test` 通过现有 `TextbookTestRunner` 和 JUnit Launcher 扫描教材包，失败、跳过、未执行均不算通过。
+
+## 部署前的 MySQL 迁移
+
+先备份 `airag_textbook_lesson/section/chunk/source` 并暂停教材上传、删除与构建，再在现有 MySQL 5.7/8.0 数据库执行：
+
+```bash
+mysql --default-character-set=utf8mb4 -h <MYSQL_HOST> -u <MYSQL_USER> -p <现有数据库名> \
+  < jeecg-boot/db/textbook-block-json-migration.sql
+```
+
+脚本使用 `information_schema` 实现列与索引的幂等升级，不新增库或数据表，不修改 PG。DDL 会隐式提交，不能靠事务回滚整份脚本；遇到异常应修复原因后重跑。脚本先检查暂存身份：历史 graph 没有 `textbook_id` 时必须由操作员确认并补齐 19 位字符串 ID；同一 lesson 或教材 graph 存在重复记录时必须备份并人工确认保留记录，脚本不会自动删除或猜测归属。
+
+升级后，lesson 保存 `blocks_json JSON`，旧 `markdown` 可空；section 的旧坐标可空并新增 `heading_block_id`；chunk 新增 `source_refs JSON`；section 和 graph_link 的锚点列统一为 `source_ref VARCHAR(128)`，接口、Java 模型与 PG Metadata 统一为 `ref`。迁移脚本仅修改存在的表，旧锚点列在新列不存在时幂等改名。source 按知识库、分类、教材、单元、课时唯一覆盖，graph 的单元/课时统一存空串确保 MySQL 唯一键生效。历史正式 Markdown、NULL `source_refs` 保留；旧暂存原始 Markdown 需重新通过 HTTP 上传 `.md` 或块 JSON，读取清单和详情时不会自动迁移历史内容。
+
+HTTP 暂存接口的 `uploadGraph/list/clear/build` 支持可选 `textbookId`。省略图谱教材 ID 时必须能从图谱中推断唯一教材；构建仅在暂存只有一本教材时可省略，多教材时必须指定，且只读取该教材课时与图谱。
+
+`POST /airag/textbook/source/uploadTextbook` 接受 `knowledgeId` 和单个 `file`（`.json` 或 `.md`）。Markdown 文件名必须为 `19位textbookId_19位unitId_19位lessonId.md`，开头以 `---` 包围的受限 frontmatter 只允许 `textbookId/unitId/lessonId`，三个值必须是匹配文件名的 19 位数字文本，可带单引号或双引号。上传后保留 `.md` 文件名，正文保存为 `schemaVersion: "1"` 的标准课时块 JSON；`data-hash` 移至块的 `ref`，标题 `ref` 继续参与图谱匹配。同一课时的 `.md` 与 `.json` 按业务身份相互覆盖。
+
+`GET /airag/textbook/source/list?knowledgeId=<知识库ID>` 的每条记录新增 `contentFormat`：合法块 JSON 为 `blocks`（包括转换后的 `.md`），图谱为 `graph`，遗留原始 Markdown 为 `markdown`；清单不带正文。
+
+`GET /airag/textbook/source/detail?knowledgeId=<知识库ID>&id=<暂存记录ID>` 按知识库归属读取暂存原文，返回 `id/category/filename/textbookId/unitId/lessonId/size/createTime/contentFormat/content`。`content` 为未经重新格式化的暂存字符串；新上传的 Markdown 对应转换后的 JSON，历史 Markdown 保留原文。`size` 延续清单的字符数口径。记录不存在或属于其他知识库时返回错误。
 
 ## 教材问答链路
 
@@ -58,7 +86,8 @@ python3 jeecg-boot/import_textbook.py --self-test
 
 | 工具 | 用途 |
 | --- | --- |
-| `searchContent` | 按关键词/主题全库语义检索，最常用 |
+| `searchByGraph` | 概念定义、知识点、关系或跨章节主题优先；图谱定位章节子树后语义召回，不足自动全局兜底 |
+| `searchContent` | 按关键词/主题直接全库语义检索，或换关键词重试 |
 | `getBookOutline` | 一次返回全书 Markdown 标题树，仅含标题与缩进，不带 ID 或正文 |
 | `getChapterContent` | 不传 query 顺序读取整个章节子树；传 query 才在子树内语义召回 |
 | `getChapterEntities` | 读取章节关联的知识图谱 |
@@ -78,7 +107,13 @@ python3 jeecg-boot/import_textbook.py --self-test
 
 工具执行失败或返回为空时，返回的是可读的说明文本而非异常，并明确告知「改用其他工具」「不要编造」，让模型有机会自行纠正。
 
-每次工具调用都会通过 SSE 的 `tool` 事件下发（工具名、入参、分片标识），调试面板会展示完整的检索轨迹。
+`searchByGraph` 先匹配最多10个实体及16条一跳关系，再把命中实体和邻居的关联章节展开为子树召回正文。图谱未命中、没有关联章节，或子树召回少于 `min(3, topK)` 时自动补查全库，按 `chunkId` 去重，子树命中在前并截取 `topK`。返回 `mode` 为 `graph_guided`、`graph_plus_global` 或 `global_fallback`，实体仅含 `name/description/sectionTitlePaths`、关系仅含 `source/relation/target`；图谱描述只作参考，正文以 `hits` 为准。
+
+每次工具调用都会通过 SSE 的 `tool` 事件下发（工具名、入参、分片标识），调试面板会展示完整的检索轨迹。`searchContent`、带 `query` 的 `getChapterContent` 和 `searchByGraph` 均通过 `HitReporter` 上报完整原始命中，模型侧的 `hits` 仍只有 `titlePath/sectionId/content`；复用 `tool.hits` 标识和 `/airag/textbook/chunk` 的 `sourceRefs` 原块溯源，无需前端改动。
+
+`tool` 事件始终附带结构化 `step`：`action` 为中文步骤名称，`summary` 概括本步的实体/关系/分片数量、候选章节或顺序读取字符数；可选 `mode` 标识召回/读取方式，`entities`、`relations` 各最多 8 条，去重后的 `sections` 标题路径最多 6 条。工具失败、空召回或返回非 JSON 文本时仍有摘要，原有工具事件字段保持兼容。
+
+`done.citations` 汇总本轮全部工具上报的分片，按 `importId + ":" + chunkId` 去重、保留最高 `score`，再按分数降序取前 8 条；没有命中时为 `[]`，重放已完成请求时从保存的工具轨迹恢复。每项只含 `importId/chunkId/sectionId/lessonRecordId/textbookId/lessonId/titlePath/ref/score`，可使用 `chunkId` 与 `importId` 调用 `/airag/textbook/chunk` 获取正文及 `sourceRefs` 原块高亮。
 
 提示词两段并存：应用的业务提示词作为第一条 system 消息，教材防编造约束作为第二条。这样在页面上调整业务提示词不会破坏「只依据片段作答、图谱推断不算原文、检索不足要说明」这几条硬约束。应用未配提示词时只注入教材约束。
 
@@ -116,17 +151,18 @@ SSE 事件：`session`（sessionId、turnId、turnIndex）、`intent`（语义�
 
 `intent` 只是分类器给出的建议，模型可以忽略；实际检索过程看 `tool` 事件。`contextDependent` 暂不参与任何处理。
 
-`tool` 事件里**只带分片标识**（chunkId、sectionId、titlePath、lessonId、dataHash、score），不带正文，
+`tool` 事件里**只带分片标识**（importId、chunkId、sectionId、titlePath、lessonRecordId、textbookId、lessonId、ref、score），不带正文或完整来源数组，
 避免 SSE 事件过大。检索失败或返回为空时改为带 `resultPreview` 文本，便于直接看到原因。
 
 ### 按分片 ID 查询详情
 
 ```
 GET /airag/textbook/chunk?knowledgeId=2110277173271003137&chunkId=<chunkId>
+GET /airag/textbook/chunk?knowledgeId=2110277173271003137&chunkId=<chunkId>&importId=<importId>
 ```
 
-返回分片正文、所属章节（标题、标题路径、层级、锚点）、课时与文件、以及在原文中的偏移量。
-调试面板展开某条分片时才调用本接口，因此正文不会进入 SSE 事件。
+返回版本、分片正文、所属章节（标题、标题路径、层级、锚点、headingBlockId）、lessonRecordId、三个业务 ID、文件名和 sourceRefs。分片 startOffset/endOffset 相对干净 section.content；sourceRefs 的范围相对对应原块 text，均为 UTF-16 `[startOffset,endOffset)`。新版本详情从正式 lesson.blocks_json 按 blockId 丰富 ref/type/text，不读取上传暂存。传 importId 时必须属于当前知识库且已 COMPLETE；省略时使用有效活动绑定。历史 Markdown 数据没有新来源契约，NULL 来源不表示已迁移。
+调试面板展开某条分片时才调用本接口，因此正文不会进入 SSE 事件。模型工具仍仅收到 titlePath、sectionId、content 三个字段。
 
 ```bash
 # 首次提问可直接省略 sessionId；保存返回的 session 事件中的新 ID
@@ -179,15 +215,16 @@ curl "http://localhost:5090/jeecg-boot/airag/textbook/chunk?knowledgeId=21102771
 
 当前已明确采用受控内部免登录调试：`userId` 与归属校验均已临时放开（`userId` 可空、不校验格式，空值表示不限制归属），调用方本来也可以伪造该值，因此**不能据此向不可信调用者开放历史接口**。身份校验与归属策略由接入层后续统一实现；补上之后应恢复严格匹配，并同步收紧 `ownerMatches` 与 `PAGE_BY_USER_CONDITION`。
 
-## 新增结构
+## 教材存储结构
 
-所有数据写入新增的 `airag_textbook_*` 表：
+复用现有 `airag_textbook_*` 表，不新增 block 或来源表：
 
 - `import`：内容版本、模型身份、索引表、状态、完整原始 graph 与警告。
 - `binding`：知识库与教材的当前可用版本。
-- `lesson`：课时原始 Markdown、文件名、原值字符串 `textbook_id/unit_id/lesson_id`。
-- `section`：标题层级、原始 `data_hash`、父节点、顺序、正文范围和路径。
-- `chunk`：标题范围内的检索正文与位置。
+- `lesson`：完整规范化课时 `blocks_json` 快照、文件名、原值字符串 `textbook_id/unit_id/lesson_id`；历史 Markdown 保留。
+- `section`：标题层级、标题块 ref 对应的 `source_ref`、`heading_block_id`、父节点、顺序、干净正文和路径；新数据旧原文坐标为 NULL。
+- `chunk`：章节内干净检索正文、章节范围与有序 `source_refs`。
+- `source`：按教材隔离的课时 JSON 与必填图谱暂存，重传同业务身份覆盖而不按文件名重复保存。
 - `graph_entity/relation/link`：原实体、关系及有效/失效/歧义/无锚点的正文映射。
 - `session/message`：网页问答的会话归属、知识库绑定、轮次状态、全部问答正文和工具轨迹。
 
@@ -195,13 +232,15 @@ curl "http://localhost:5090/jeecg-boot/airag/textbook/chunk?knowledgeId=21102771
 
 ## 解析与关联约定
 
-- 单次处理一本教材，每个 MD 的文件名与 frontmatter 三个 19 位业务 ID 必须一致。ID 按字符串保存，不能经过浮点数。
-- 用现有 CommonMark 解析标题，并兼容 `扩展阅读 ### 标题 {data-hash="..."}`；代码块中的标题不计入目录。
-- 原文完整保存；frontmatter 不向量化。首个标题之前的正文保存为导言。标题节点只索引自身正文，不重复索引子节点内容。
-- 正文分片最大 1,000 个 UTF-16 单位，尽量按段落切分，约 100 单位重叠，不跨标题边界，不截断代理对。章节位置相对原 Markdown；分片位置相对标题节点正文。
-- `data-hash` 不是全局主键。跨课时复用正常；同课时重复时保留全部标题和原 hash，内部 ID 区分出现次数，图谱无法唯一定位时标记歧义。
-- graph 原文和所有实体/关系保留。失效锚点不补造，不恢复已删除业务记录；`editorial_inference` 不当作教材原文，图谱目前不参与向量检索扩展。
-- 无锚点标题有内部 ID，但不伪造原有 `data-hash`。图片引用保留，不上传实际图片、不执行 OCR。
+- 输入 `schemaVersion` 必须是字符串 `"1"`；`meta.textbookId/unitId/lessonId` 必须是 19 位数字字符串，不能经过浮点数。每个课时的 `blocks` 是权威有序数组。
+- block 必须有 lesson 内唯一非空 id、合法 type 与字符串 text；ordinal 可省略并补齐，提供时必须等于数组下标，拒绝重复/冲突或未知类型。支持 h1～h6 及 paragraph/list_item/quote/code/table/callout 等明确类型，不将普通 code text 解析为标题。
+- 标题 type 决定章节级别；与 type 一致的 `#` 前缀可兼容剥离，冲突拒绝。首个标题前的正文保存为虚拟导言；标题节点含干净标题与自身直接正文，不复制子节点正文。块间固定使用两个换行，合成分隔符不伪造来源。
+- 正文分片目标 1,000 个 UTF-16 单位，尽量按段落切分，约 100 单位重叠，不跨标题边界，不截断代理对。chunk 是 section.content 的精确子串；一个 chunk 可以覆盖多块，一个长块也可拆为多 chunk，重叠来源范围正常保留。
+- 外部引用只存 block.ref，不混入 text；误传 `{data-hash="..."}` 属性会拒绝。标题块 ref 写入 section.source_ref，block.id 写入 heading_block_id；正文块 ref 也参与图谱锚定。graph.json 的 attributes 同时接受 `label="ref"` 和旧 `label="data-hash"`，内部链接统一为 ref / source_ref。同章重复 ref 去重为同一个章节，标题 ref 优先于正文；没有标题匹配且命中不同章节时标记歧义。跨课时复用 ref 正常，不丢失块身份。块 JSON 的 matched 链接须保持合法课时业务身份，锚点等于标题 source_ref 或属于该章节块 ref；历史 Markdown 仍按迁移后的 source_ref 校验。
+- 只有标题块、没有任何非标题正文块的章节保留在 section、目录树和图谱锚点中，但不生成 chunk，也不进入 PG 向量库。解析器版本为 `textbook-parser-v6`，已有相同输入会重建；正文校验只检查实际分片，不要求每个章节都有分片。
+- graph 原文和所有实体/关系保留。失效锚点不补造，不恢复已删除业务记录；`editorial_inference` 不当作教材原文。图谱可引导向量召回的章节范围，但未命中或正文不足时自动全局兜底，不构成硬门禁。
+- 解析器版本升级为 `textbook-parser-v5`，重新构建会生成新指纹，不会把旧版锚定结果视为未变化跳过。
+- 无 ref 的块仍有内部 sourceRefs，不伪造外部锚点；未知类型拒绝，不静默跳过，也不执行图片 OCR。
 
 ## 重复导入与限制
 

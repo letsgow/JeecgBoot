@@ -20,10 +20,11 @@ public final class TextbookImportCli {
         try {
             Map<String, String> options = options(args);
             if (options.containsKey("help")) {
-                System.out.println("--config application-dev.yml --knowledge-id ID --markdown-dir DIR --graph FILE"
+                System.out.println("--config application-dev.yml --knowledge-id ID --blocks-dir DIR --graph FILE"
                 + " [--apply | --query TEXT | --ask TEXT [--section SECTION_ID] | --verify | --coverage]"
                         + " [--chat TEXT --app-id ID [--section SECTION_ID]]"
-                        + "；默认只解析和检查，不建表/写入/调用模型。");
+                        + "；默认只解析和检查，不建表/写入/调用模型。"
+                        + " --markdown-dir 已弃用，仅兼容为块 JSON 目录别名，不再解析 .md 文件。");
                 return;
             }
             Path configPath = Path.of(required(options, "config")).toAbsolutePath();
@@ -57,8 +58,8 @@ public final class TextbookImportCli {
                 } else if (options.containsKey("verify")) {
                     print(service.verify());
                 } else {
-                    TextbookParser.Bundle bundle = new TextbookParser().parse(
-                            Path.of(required(options, "markdown-dir")), Path.of(required(options, "graph")));
+                    TextbookParser.Bundle bundle = new TextbookParser().parseBlockDirectory(
+                            Path.of(required(options, "blocks-dir")), Path.of(required(options, "graph")));
                     Map<String, Object> preview = new LinkedHashMap<>();
                     preview.put("knowledgeId", knowledgeId);
                     preview.put("lessons", bundle.lessons().size());
@@ -97,7 +98,7 @@ public final class TextbookImportCli {
 
     static Map<String, String> options(String[] args) {
         Set<String> flags = Set.of("apply", "verify", "help", "coverage");
-        Set<String> values = Set.of("config", "knowledge-id", "markdown-dir", "graph", "query", "ask", "section",
+        Set<String> values = Set.of("config", "knowledge-id", "blocks-dir", "markdown-dir", "graph", "query", "ask", "section",
                 "chat", "app-id");
         Map<String, String> options = new LinkedHashMap<>();
         for (int i = 0; i < args.length; i++) {
@@ -115,6 +116,13 @@ public final class TextbookImportCli {
                 .filter(options::containsKey).count();
         if (modes > 1) {
             throw new IllegalArgumentException("--apply、--verify、--query、--coverage、--ask、--chat 不能同时使用");
+        }
+        if (options.containsKey("markdown-dir")) {
+            if (options.containsKey("blocks-dir")) {
+                throw new IllegalArgumentException("--blocks-dir 与已弃用的 --markdown-dir 不能同时使用");
+            }
+            System.err.println("--markdown-dir 已弃用，请改用 --blocks-dir；目录内必须是课时块 JSON，不再接受 .md");
+            options.put("blocks-dir", options.remove("markdown-dir"));
         }
         return options;
     }

@@ -67,9 +67,10 @@ public final class TextbookToolBuilder {
     public static Map<ToolSpecification, ToolExecutor> buildTools(TextbookImportService service,
                                                                   HitReporter reporter) {
         Map<ToolSpecification, ToolExecutor> tools = new LinkedHashMap<>();
+        tools.put(searchByGraphSpec(), searchByGraphExecutor(service, reporter));
         tools.put(searchContentSpec(), searchContentExecutor(service, reporter));
         tools.put(getBookOutlineSpec(), getBookOutlineExecutor(service));
-        tools.put(getChapterContentSpec(), getChapterContentExecutor(service));
+        tools.put(getChapterContentSpec(), getChapterContentExecutor(service, reporter));
         tools.put(getChapterEntitiesSpec(), getChapterEntitiesExecutor(service));
         tools.put(findSectionByTitleSpec(), findSectionByTitleExecutor(service));
         return tools;
@@ -84,7 +85,8 @@ public final class TextbookToolBuilder {
                         按关键词或主题在整本教材中做语义检索，返回最相关的正文片段。
 
                         适用场景：查定义、查概念、查某个知识点的具体内容、查案例。
-                        这是最常用的检索工具；不确定该用哪个工具时优先用它。
+                        概念定义、知识点、概念间关系或跨章节主题优先用 searchByGraph；
+                        本工具可直接全库召回，或在其他工具结果不相关时换关键词重试。
 
                         返回：片段列表，每条只有 titlePath（标题路径）、sectionId（章节 ID）与 content（正文）。
                         需要整章正文时，把该条的 sectionId 传给 getChapterContent。
@@ -118,6 +120,41 @@ public final class TextbookToolBuilder {
             } catch (Exception e) {
                 log.warn("searchContent 工具执行失败", e);
                 return "检索失败：" + describeForTool(e) + "。可以换一种关键词重试，或改用其他工具。";
+            }
+        };
+    }
+
+    private static ToolSpecification searchByGraphSpec() {
+        return ToolSpecification.builder()
+                .name("searchByGraph")
+                .description("""
+                        问概念定义、知识点、概念间关系或跨章节主题时优先调用本工具。
+                        先匹配图谱实体和一跳关系，定位关联章节子树，再语义召回正文；
+                        图谱未命中或子树片段不足时自动补查全库，不以图谱命中作为硬门禁。
+
+                        返回 mode、entities、relations、hits；entities 只含名称、描述、关联标题路径，
+                        relations 只含 source、relation、target，hits 只含 titlePath、sectionId、content。
+                        图谱描述仅为参考，正文以 hits 为准，不能把图谱推断当成教材原话。
+                        需要整章正文时把 hits 的 sectionId 交给 getChapterContent；引用只用「《标题路径》」。
+                        hits 为空时换关键词或改用其他工具，多次仍未找到则如实告知，不要编造。
+                        """)
+                .parameters(JsonObjectSchema.builder()
+                        .addStringProperty("query", "检索关键词或问题，保留核心概念和关系词")
+                        .required("query")
+                        .build())
+                .build();
+    }
+
+    private static ToolExecutor searchByGraphExecutor(TextbookImportService service, HitReporter reporter) {
+        return (request, memoryId) -> {
+            try {
+                JSONObject args = JSON.parseObject(request.arguments());
+                String query = args.getString("query");
+                if (query == null || query.isBlank()) return "检索失败：query 不能为空。请重新调用并传入关键词。";
+                return JSON.toJSONString(service.searchByGraphForTool(query, MAX_HITS, reporter));
+            } catch (Exception e) {
+                log.warn("searchByGraph 工具执行失败", e);
+                return "检索失败：" + describeForTool(e) + "。可以换关键词重试，或改用 searchContent。";
             }
         };
     }
@@ -221,7 +258,7 @@ public final class TextbookToolBuilder {
                 .build();
     }
 
-    private static ToolExecutor getChapterContentExecutor(TextbookImportService service) {
+    private static ToolExecutor getChapterContentExecutor(TextbookImportService service, HitReporter reporter) {
         return (request, memoryId) -> {
             try {
                 JSONObject args = JSON.parseObject(request.arguments());
@@ -232,7 +269,7 @@ public final class TextbookToolBuilder {
                 String query = args.getString("query");
                 Integer offset = args.getInteger("offset");
                 Map<String, Object> content = service.getChapterContentForTool(
-                        sectionId, query, MAX_HITS, offset == null ? 0 : offset);
+                        sectionId, query, MAX_HITS, offset == null ? 0 : offset, reporter);
                 return JSON.toJSONString(compactChapterContentForTool(content));
             } catch (Exception e) {
                 log.warn("getChapterContent 工具执行失败", e);
@@ -342,7 +379,7 @@ public final class TextbookToolBuilder {
     /**
      * 压缩单条命中，只留下模型真正会用到的三个字段，并截断超长正文。
      *
-     * <p>压缩前每条命中带 chunkId、sectionId、lessonId、dataHash、score 五个标识，
+     * <p>压缩前每条命中带 chunkId、sectionId、lessonId、ref、score 五个标识，
      * 一次 8 条就是四十个长串，模型会把它们和标题错配（实测出现过「标题 A + 章节 ID B」
      * 的串号引用），甚至把 sectionId 当成变量占位符回传。因此除了下钻必需的 sectionId，
      * 其余标识一律不进入模型上下文；调试面板需要的完整字段由 {@link HitReporter} 另路提供。</p>
@@ -374,11 +411,15 @@ public final class TextbookToolBuilder {
      */
     public static Map<String, Object> identifyHit(Map<String, Object> hit) {
         Map<String, Object> identity = new LinkedHashMap<>();
+        identity.put("importId", hit.get("importId"));
         identity.put("chunkId", hit.get("chunkId"));
         identity.put("sectionId", hit.get("sectionId"));
         identity.put("titlePath", hit.get("titlePath"));
+        identity.put("lessonRecordId", hit.get("lessonRecordId"));
+        identity.put("textbookId", hit.get("textbookId"));
+        identity.put("unitId", hit.get("unitId"));
         identity.put("lessonId", hit.get("lessonId"));
-        identity.put("dataHash", hit.get("dataHash"));
+        identity.put("ref", hit.get("ref"));
         identity.put("score", hit.get("score"));
         return identity;
     }

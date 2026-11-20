@@ -46,7 +46,7 @@ public class TextbookParser {
      * v2：失效锚点不再生成 missing 映射。
      * v3：分片前先剥离 {data-hash} 锚点（边界按清洗后正文计算），MySQL 分片仍保留锚点 id。
      */
-    private static final String VERSION = "textbook-parser-v3";
+    private static final String VERSION = "textbook-parser-v6";
     private static final Pattern FILENAME = Pattern.compile("(\\d{19})_(\\d{19})_(\\d{19})\\.md");
     private static final Pattern ID = Pattern.compile("\\d{19}");
     private static final Pattern HASH = Pattern.compile("\\{data-hash\\s*=\\s*(?:\"([^\"]+)\"|'([^']+)'|([^\\s}]+))\\s*}");
@@ -54,6 +54,10 @@ public class TextbookParser {
     private static final Pattern PARAGRAPH = Pattern.compile("\\r?\\n[ \\t]*\\r?\\n");
     private static final int CHUNK_SIZE = 1000;
     private static final int OVERLAP = 100;
+    private static final Set<String> BLOCK_TYPES = Set.of("h1", "h2", "h3", "h4", "h5", "h6",
+            "paragraph", "list_item", "quote", "code", "table", "callout", "ordered_list_item",
+            "unordered_list_item", "caption", "image", "image_caption", "note", "text");
+    private static final Pattern HEADING_PREFIX = Pattern.compile("^ {0,3}(#+)(?:[ \\t]+|$)");
 
     /**
      * 是否把标题行（含 `{data-hash="..."}` 锚点标记）纳入章节正文与分片正文。
@@ -81,24 +85,359 @@ public class TextbookParser {
                          String fingerprint) { }
 
     public record Lesson(String id, String textbookId, String unitId, String lessonId,
-                         String filename, String markdown) { }
+                         String filename, String markdown, String blocksJson) {
+        public Lesson(String id, String textbookId, String unitId, String lessonId,
+                      String filename, String markdown) {
+            this(id, textbookId, unitId, lessonId, filename, markdown, null);
+        }
+    }
 
     /** Offsets are UTF-16 indices of the direct body in Lesson.markdown, excluding its heading. */
-    public record Section(String id, String lessonRecordId, String dataHash, String title, int level,
-                          String parentId, int ordinal, int startOffset, int endOffset, String content,
-                          String titlePath) { }
+    public record Section(String id, String lessonRecordId, String ref, String title, int level,
+                          String parentId, int ordinal, Integer startOffset, Integer endOffset, String content,
+                          String titlePath, String headingBlockId) {
+        public Section(String id, String lessonRecordId, String ref, String title, int level,
+                       String parentId, int ordinal, Integer startOffset, Integer endOffset, String content,
+                       String titlePath) {
+            this(id, lessonRecordId, ref, title, level, parentId, ordinal, startOffset, endOffset,
+                    content, titlePath, null);
+        }
+    }
+
+    public record SourceRef(String blockId, int startOffset, int endOffset) { }
 
     /** Offsets are UTF-16 indices in Section.content; content is an exact substring. */
     public record Chunk(String id, String sectionId, int ordinal, int startOffset, int endOffset,
-                        String content) { }
+                        String content, List<SourceRef> sourceRefs) {
+        public Chunk(String id, String sectionId, int ordinal, int startOffset, int endOffset, String content) {
+            this(id, sectionId, ordinal, startOffset, endOffset, content, null);
+        }
+    }
 
     /** status: matched, missing, ambiguous, or unanchored; unresolved anchors have no sectionId. */
     public record GraphLink(String entityId, String sectionId, String textbookId, String unitId,
-                            String lessonId, String dataHash, String status) { }
+                            String lessonId, String ref, String status) { }
 
     private record Tuple(String textbook, String unit, String lesson) { }
     private record Mark(int start, int bodyStart, int level, String title, String hash) { }
     private record SourceLine(int start, int end, int after, String text) { }
+    private record Block(String id, String type, String text, String ref, int contentStart) {
+        int level() {
+            return type.length() == 2 && type.charAt(0) == 'h' ? type.charAt(1) - '0' : 0;
+        }
+
+        String content() {
+            return text.substring(contentStart);
+        }
+    }
+    private record BlockRange(Block block, int start, int end) { }
+    private record BlockSection(Section section, List<BlockRange> ranges, List<Block> blocks) { }
+
+    public static Lesson validateBlockSource(TextbookSourceInput input) throws IOException {
+        if (input == null || input.filename() == null || input.filename().isBlank()
+                || input.filename().length() > 255
+                || !input.filename().toLowerCase(java.util.Locale.ROOT).matches(".+\\.(json|md)")) {
+            throw new IOException("教材入口只接受 .json 或已转换为块 JSON 的 .md 文件");
+        }
+        try {
+            JSONObject root = object(JSON.parse(input.content()));
+            if (!"1".equals(root.get("schemaVersion"))) {
+                throw new IOException("schemaVersion 必须为字符串 1");
+            }
+            JSONObject meta = object(root.get("meta"));
+            String textbookId = blockIdentifier(meta.get("textbookId"), "textbookId");
+            String unitId = blockIdentifier(meta.get("unitId"), "unitId");
+            String lessonId = blockIdentifier(meta.get("lessonId"), "lessonId");
+            if (input.filename().toLowerCase(java.util.Locale.ROOT).endsWith(".md")
+                    && !(textbookId + "_" + unitId + "_" + lessonId + ".md")
+                    .equalsIgnoreCase(input.filename())) {
+                throw new IOException("Markdown 文件名与块 JSON meta 不一致");
+            }
+            JSONArray values = requiredArray(root, "blocks");
+            List<Map<String, Object>> canonicalBlocks = new ArrayList<>();
+            Set<String> ids = new HashSet<>();
+            for (int ordinal = 0; ordinal < values.size(); ordinal++) {
+                JSONObject value = object(values.get(ordinal));
+                String id = string(value.get("id"));
+                if (id == null || id.isBlank() || id.length() > 128 || !ids.add(id)) {
+                    throw new IOException("Block id 必须非空、长度不超过128且在 lesson 内唯一");
+                }
+                Object order = value.get("ordinal");
+                if (value.containsKey("ordinal") && (!(order instanceof Integer) || (Integer) order != ordinal)) {
+                    throw new IOException("Block ordinal 必须是与数组下标一致的整数");
+                }
+                String type = string(value.get("type"));
+                if (type == null || !BLOCK_TYPES.contains(type)) {
+                    throw new IOException("未知或空 Block type: " + type);
+                }
+                String text = string(value.get("text"));
+                if (text == null) throw new IOException("Block text 必须是字符串");
+                String ref = string(value.get("ref"));
+                if (value.containsKey("ref") && ref == null) throw new IOException("Block ref 必须是字符串");
+                if (HASH.matcher(text).find()) {
+                    throw new IOException("请将正文中的 data-hash 标记移到 Block ref 字段");
+                }
+                headingContentStart(type, text);
+                Map<String, Object> normalized = new LinkedHashMap<>();
+                normalized.put("id", id);
+                normalized.put("ordinal", ordinal);
+                normalized.put("type", type);
+                normalized.put("text", text);
+                if (value.containsKey("ref")) normalized.put("ref", ref);
+                canonicalBlocks.add(normalized);
+            }
+            Map<String, Object> normalized = new LinkedHashMap<>();
+            normalized.put("schemaVersion", "1");
+            Map<String, Object> normalizedMeta = new LinkedHashMap<>();
+            normalizedMeta.put("textbookId", textbookId);
+            normalizedMeta.put("unitId", unitId);
+            normalizedMeta.put("lessonId", lessonId);
+            normalized.put("meta", normalizedMeta);
+            normalized.put("blocks", canonicalBlocks);
+            Tuple tuple = new Tuple(textbookId, unitId, lessonId);
+            return new Lesson(stableId("lesson", tuple), textbookId, unitId, lessonId,
+                    input.filename(), null, JSON.toJSONString(normalized));
+        } catch (JSONException | IllegalArgumentException | ClassCastException ex) {
+            throw new IOException("Invalid lesson block JSON structure", ex);
+        }
+    }
+
+    private static String blockIdentifier(Object value, String key) throws IOException {
+        if (!(value instanceof String id) || !ID.matcher(id).matches()) {
+            throw new IOException("meta." + key + " 必须是19位数字字符串");
+        }
+        return id;
+    }
+
+    private static int headingContentStart(String type, String text) throws IOException {
+        if (type.length() != 2 || type.charAt(0) != 'h') return 0;
+        Matcher prefix = HEADING_PREFIX.matcher(text);
+        if (!prefix.find()) return 0;
+        if (prefix.group(1).length() != type.charAt(1) - '0') {
+            throw new IOException("标题 # 前缀与 Block type 冲突");
+        }
+        return prefix.end();
+    }
+
+    public Bundle parseBlockDirectory(Path blockDir, Path graphPath) throws IOException {
+        if (blockDir == null || !Files.isDirectory(blockDir)) {
+            throw new IOException("Block JSON source directory does not exist");
+        }
+        if (graphPath == null || !Files.isRegularFile(graphPath)) {
+            throw new IOException("graph.json 必填");
+        }
+        List<TextbookSourceInput> inputs = new ArrayList<>();
+        try (var stream = Files.list(blockDir)) {
+            for (Path file : stream.filter(Files::isRegularFile)
+                    .filter(path -> path.getFileName().toString().toLowerCase(java.util.Locale.ROOT).endsWith(".json"))
+                    .filter(path -> !path.toAbsolutePath().normalize().equals(graphPath.toAbsolutePath().normalize()))
+                    .sorted(Comparator.comparing(path -> path.getFileName().toString())).toList()) {
+                inputs.add(new TextbookSourceInput(file.getFileName().toString(), Files.readString(file, StandardCharsets.UTF_8)));
+            }
+        }
+        return parseBlocks(inputs, Files.readString(graphPath, StandardCharsets.UTF_8));
+    }
+
+    public Bundle parseBlocks(List<TextbookSourceInput> inputs, String graphJson) throws IOException {
+        if (inputs == null || inputs.isEmpty()) throw new IOException("没有 lesson 块 JSON");
+        if (graphJson == null || graphJson.isBlank()) throw new IOException("graph.json 必填");
+        List<Lesson> lessons = new ArrayList<>();
+        Set<Tuple> tuples = new HashSet<>();
+        Set<String> textbookIds = new HashSet<>();
+        for (TextbookSourceInput input : inputs) {
+            Lesson lesson = validateBlockSource(input);
+            Tuple tuple = new Tuple(lesson.textbookId(), lesson.unitId(), lesson.lessonId());
+            if (!tuples.add(tuple)) throw new IOException("重复 lesson 业务身份: " + tuple);
+            textbookIds.add(lesson.textbookId());
+            lessons.add(lesson);
+        }
+        if (textbookIds.size() != 1) throw new IOException("单次构建必须属于同一本教材");
+        resolveGraphTextbookId(graphJson, textbookIds.iterator().next());
+        lessons.sort(Comparator.comparing(Lesson::unitId).thenComparing(Lesson::lessonId));
+        List<Section> sections = new ArrayList<>();
+        List<Chunk> chunks = new ArrayList<>();
+        Map<Tuple, Map<String, List<Section>>> anchors = new HashMap<>();
+        MessageDigest digest = sha256();
+        fingerprintPart(digest, VERSION);
+        fingerprintPart(digest, "blocks-v1;heading-included;separator=\\n\\n;size=1000;overlap=100;lesson-order=unitId,lessonId");
+        for (Lesson lesson : lessons) {
+            Tuple tuple = new Tuple(lesson.textbookId(), lesson.unitId(), lesson.lessonId());
+            Map<String, List<Section>> lessonAnchors = new HashMap<>();
+            anchors.put(tuple, lessonAnchors);
+            List<BlockSection> lessonSections = blockSections(lesson, tuple);
+            for (BlockSection blockSection : lessonSections) {
+                Section section = blockSection.section();
+                sections.add(section);
+                if (section.ref() != null && !section.ref().isBlank()) {
+                    lessonAnchors.computeIfAbsent(section.ref(), ignored -> new ArrayList<>()).add(section);
+                }
+                if (blockSection.blocks().stream().anyMatch(block -> block.level() == 0)) {
+                    chunks.addAll(blockChunks(blockSection));
+                }
+            }
+            Set<String> headingRefs = Set.copyOf(lessonAnchors.keySet());
+            for (BlockSection blockSection : lessonSections) {
+                Set<String> bodyRefs = new LinkedHashSet<>();
+                for (Block block : blockSection.blocks()) {
+                    if (block.level() == 0 && block.ref() != null && !block.ref().isBlank()
+                            && !headingRefs.contains(block.ref())) bodyRefs.add(block.ref());
+                }
+                for (String ref : bodyRefs) {
+                    lessonAnchors.computeIfAbsent(ref, ignored -> new ArrayList<>()).add(blockSection.section());
+                }
+            }
+            fingerprintPart(digest, lesson.blocksJson());
+        }
+        fingerprintPart(digest, JSON.toJSONString(canonicalValue(JSON.parse(graphJson))));
+        List<String> warnings = new ArrayList<>();
+        long repeated = anchors.values().stream().flatMap(value -> value.values().stream()).filter(value -> value.size() > 1).count();
+        if (repeated > 0) warnings.add("Repeated hashes inside a lesson: " + repeated
+                + " (all sections preserved; graph links remain ambiguous)");
+        List<GraphLink> links = graph(graphJson, anchors, lessons.size(), warnings);
+        return new Bundle(List.copyOf(lessons), List.copyOf(sections), List.copyOf(chunks), graphJson,
+                List.copyOf(links), List.copyOf(warnings), HexFormat.of().formatHex(digest.digest()));
+    }
+
+    private static Object canonicalValue(Object value) {
+        if (value instanceof Map<?, ?> map) {
+            Map<String, Object> sorted = new java.util.TreeMap<>();
+            map.forEach((key, item) -> sorted.put(key.toString(), canonicalValue(item)));
+            return sorted;
+        }
+        if (value instanceof List<?> list) return list.stream().map(TextbookParser::canonicalValue).toList();
+        return value;
+    }
+
+    private static List<BlockSection> blockSections(Lesson lesson, Tuple tuple) throws IOException {
+        JSONArray values = JSON.parseObject(lesson.blocksJson()).getJSONArray("blocks");
+        List<Block> blocks = new ArrayList<>();
+        for (Object value : values) {
+            JSONObject block = object(value);
+            String type = block.getString("type");
+            String text = block.getString("text");
+            blocks.add(new Block(block.getString("id"), type, text, block.getString("ref"), headingContentStart(type, text)));
+        }
+        List<BlockSection> result = new ArrayList<>();
+        Deque<Section> parents = new ArrayDeque<>();
+        int position = 0;
+        while (position < blocks.size()) {
+            int start = position;
+            Block first = blocks.get(position++);
+            while (position < blocks.size() && blocks.get(position).level() == 0) position++;
+            while (!parents.isEmpty() && parents.peekLast().level() >= first.level()) parents.removeLast();
+            Section parent = first.level() == 0 ? null : parents.peekLast();
+            String title = first.level() == 0 ? "导言" : first.content();
+            String titlePath = parent == null ? title : parent.titlePath() + " / " + title;
+            StringBuilder content = new StringBuilder();
+            List<BlockRange> ranges = new ArrayList<>();
+            for (int index = start; index < position; index++) {
+                Block block = blocks.get(index);
+                if (block.content().isEmpty()) continue;
+                if (!ranges.isEmpty()) content.append("\n\n");
+                int blockStart = content.length();
+                content.append(block.content());
+                ranges.add(new BlockRange(block, blockStart, content.length()));
+            }
+            Section section = new Section(stableId("section", tuple, first.level() == 0 ? "intro" : "block:" + first.id()),
+                    lesson.id(), first.level() == 0 ? null : first.ref(), title, first.level(),
+                    parent == null ? null : parent.id(), result.size(), null, null, content.toString(), titlePath,
+                    first.level() == 0 ? null : first.id());
+            result.add(new BlockSection(section, List.copyOf(ranges), List.copyOf(blocks.subList(start, position))));
+            if (first.level() > 0) parents.addLast(section);
+        }
+        return result;
+    }
+
+    static Map<String, Set<String>> sectionBlockRefs(List<Lesson> lessons) throws IOException {
+        Map<String, Set<String>> result = new HashMap<>();
+        for (Lesson lesson : lessons) {
+            Tuple tuple = new Tuple(lesson.textbookId(), lesson.unitId(), lesson.lessonId());
+            for (BlockSection section : blockSections(lesson, tuple)) {
+                Set<String> refs = new LinkedHashSet<>();
+                for (Block block : section.blocks()) {
+                    if (block.ref() != null && !block.ref().isBlank()) refs.add(block.ref());
+                }
+                result.put(section.section().id(), Set.copyOf(refs));
+            }
+        }
+        return result;
+    }
+
+    private static List<Chunk> blockChunks(BlockSection blockSection) {
+        Section section = blockSection.section();
+        String text = section.content();
+        List<Chunk> chunks = new ArrayList<>();
+        if (text.isBlank()) return chunks;
+        int start = 0;
+        int coveredEnd = 0;
+        while (start < text.length()) {
+            int end = Math.min(start + CHUNK_SIZE, text.length());
+            if (end < text.length()) {
+                Matcher paragraphs = PARAGRAPH.matcher(text);
+                paragraphs.region(start, end);
+                int boundary = -1;
+                while (paragraphs.find()) {
+                    if (paragraphs.end() > Math.max(coveredEnd, start + CHUNK_SIZE / 2)) boundary = paragraphs.end();
+                }
+                if (boundary > 0) end = boundary;
+                if (Character.isHighSurrogate(text.charAt(end - 1)) && Character.isLowSurrogate(text.charAt(end))) end--;
+            }
+            List<SourceRef> refs = new ArrayList<>();
+            for (BlockRange range : blockSection.ranges()) {
+                int from = Math.max(start, range.start());
+                int to = Math.min(end, range.end());
+                if (from < to) refs.add(new SourceRef(range.block().id(),
+                        from - range.start() + range.block().contentStart(), to - range.start() + range.block().contentStart()));
+            }
+            if (!refs.isEmpty()) chunks.add(new Chunk(stableId("chunk", section.id(), start, end), section.id(), chunks.size(),
+                    start, end, text.substring(start, end), List.copyOf(refs)));
+            coveredEnd = end;
+            if (end == text.length()) break;
+            start = Math.max(start + 1, end - OVERLAP);
+            if (Character.isLowSurrogate(text.charAt(start)) && Character.isHighSurrogate(text.charAt(start - 1))) start--;
+        }
+        return chunks;
+    }
+
+    public static String resolveGraphTextbookId(String graphJson, String textbookId) throws IOException {
+        if (textbookId != null) blockIdentifier(textbookId, "textbookId");
+        if (graphJson == null || graphJson.isBlank()) throw new IOException("graph.json 必填");
+        try {
+            JSONObject root = object(JSON.parse(graphJson));
+            graph(graphJson, Map.of(), 0, new ArrayList<>());
+            Set<String> ids = new LinkedHashSet<>();
+            graphTextbookIds(root, ids);
+            if (textbookId != null) {
+                if (ids.stream().anyMatch(id -> !textbookId.equals(id))) {
+                    throw new IOException("图谱 textbookId 与指定教材不一致，不能混用多教材图谱");
+                }
+                return textbookId;
+            }
+            if (ids.size() != 1) throw new IOException("无法从图谱确定唯一 textbookId，请传入 textbookId");
+            return ids.iterator().next();
+        } catch (JSONException | IllegalArgumentException | ClassCastException ex) {
+            throw new IOException("Invalid graph JSON structure", ex);
+        }
+    }
+
+    private static void graphTextbookIds(Object value, Set<String> ids) throws IOException {
+        if (value instanceof JSONObject object) {
+            Object locations = object.get("location_codes");
+            if (locations != null) {
+                for (Object location : array(locations)) ids.add(identifier(object(location).get("textbook_id")));
+            }
+            Object attributes = object.get("attributes");
+            if (attributes != null) {
+                for (Object attribute : array(attributes)) {
+                    JSONObject entry = object(attribute);
+                    if ("textbookId".equals(entry.get("label"))) ids.add(identifier(entry.get("text")));
+                }
+            }
+            for (Object nested : object.values()) graphTextbookIds(nested, ids);
+        } else if (value instanceof JSONArray values) {
+            for (Object nested : values) graphTextbookIds(nested, ids);
+        }
+    }
 
     public Bundle parse(Path markdownDir, Path graphPath) throws IOException {
         if (!Files.isDirectory(markdownDir)) {
@@ -151,6 +490,18 @@ public class TextbookParser {
         List<GraphLink> links = graph(graphJson, anchors, lessons.size(), warnings);
         return new Bundle(List.copyOf(lessons), List.copyOf(sections), List.copyOf(chunks), graphJson,
                 List.copyOf(links), List.copyOf(warnings), HexFormat.of().formatHex(digest.digest()));
+    }
+
+    record MarkdownSource(String textbookId, String unitId, String lessonId, String body) { }
+
+    static MarkdownSource markdownSource(String filename, String markdown) throws IOException {
+        if (filename == null || markdown == null) throw new IOException("教材文件名和 Markdown 不能为空");
+        List<SourceLine> sourceLines = lines(markdown);
+        Tuple tuple = frontmatter(filename.toLowerCase(java.util.Locale.ROOT), sourceLines);
+        int end = 1;
+        while (!sourceLines.get(end).text().trim().equals("---")) end++;
+        return new MarkdownSource(tuple.textbook(), tuple.unit(), tuple.lesson(),
+                markdown.substring(sourceLines.get(end).after()));
     }
 
     private static Tuple frontmatter(String filename, List<SourceLine> lines) throws IOException {
@@ -455,7 +806,7 @@ public class TextbookParser {
                     for (Object attribute : array(attributeValue)) {
                         JSONObject entry = object(attribute);
                         String label = string(entry.get("label"));
-                        if ("data-hash".equals(label)) {
+                        if ("ref".equals(label) || "data-hash".equals(label)) {
                             String hash = string(entry.get("text"));
                             if (hash != null && !hash.isBlank()) {
                                 hashes.add(hash);

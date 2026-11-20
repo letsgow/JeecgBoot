@@ -6,6 +6,21 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class TextbookImportCliTest {
     @Test
+    void acceptsBlocksDirectoryAndRejectsConflictingLegacyDirectory() {
+        Map<String, String> options = TextbookImportCli.options(new String[]{"--blocks-dir", "blocks"});
+        assertEquals("blocks", options.get("blocks-dir"));
+        assertThrows(IllegalArgumentException.class, () -> TextbookImportCli.options(
+                new String[]{"--blocks-dir", "blocks", "--markdown-dir", "markdown"}));
+    }
+
+    @Test
+    void acceptsLegacyDirectoryOptionAsBlocksDirectoryAlias() {
+        Map<String, String> options = TextbookImportCli.options(new String[]{"--markdown-dir", "blocks"});
+        assertEquals("blocks", options.get("blocks-dir"));
+        assertFalse(options.containsKey("markdown-dir"));
+    }
+
+    @Test
     void keepsKnowledgeIdAsExactStringAndDefaultsToReadOnly() {
         Map<String, String> options = TextbookImportCli.options(new String[]{"--knowledge-id", "2110277173271003137"});
         assertEquals("2110277173271003137", options.get("knowledge-id"));

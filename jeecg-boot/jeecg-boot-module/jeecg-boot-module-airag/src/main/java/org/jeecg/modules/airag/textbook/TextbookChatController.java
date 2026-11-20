@@ -61,7 +61,8 @@ public class TextbookChatController {
     @IgnoreAuth
     @GetMapping(value = "/chunk")
     public Result<Map<String, Object>> chunk(@RequestParam("knowledgeId") String knowledgeId,
-                                             @RequestParam("chunkId") String chunkId) {
+                                             @RequestParam("chunkId") String chunkId,
+                                             @RequestParam(value = "importId", required = false) String importId) {
         if (knowledgeId == null || !knowledgeId.matches("[0-9]{1,32}")) {
             return Result.error("知识库 ID 必须是原始十进制字符串");
         }
@@ -70,7 +71,7 @@ public class TextbookChatController {
         }
         try (TextbookImportService service = new TextbookImportService(
                 TextbookConfigLoader.fromEnvironment(environment), knowledgeId)) {
-            return Result.OK(service.chunkDetail(chunkId));
+            return Result.OK(service.chunkDetail(chunkId, importId));
         } catch (IllegalArgumentException e) {
             return Result.error(e.getMessage());
         } catch (Exception e) {

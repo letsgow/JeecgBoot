@@ -1,0 +1,75 @@
+# 本地测试环境中间件编排（MySQL + Redis + PGVector）
+# 仅启动数据库与缓存，前后端在本机 IDE / pnpm 直接运行，配合 application-local.yml 使用
+#
+# 启动：docker compose -f docker-compose.local.yml up -d
+# 停止：docker compose -f docker-compose.local.yml down
+# 重置数据（清空重建）：docker compose -f docker-compose.local.yml down -v
+
+services:
+  jeecg-local-mysql:
+    image: mysql:8.0
+    container_name: jeecg-local-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: root
+      MYSQL_DATABASE: jeecg-boot
+      TZ: Asia/Shanghai
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_general_ci
+      - --explicit_defaults_for_timestamp=true
+      - --lower_case_table_names=1
+      - --max_allowed_packet=128M
+    ports:
+      - "13306:3306"
+    volumes:
+      - jeecg_local_mysql_data:/var/lib/mysql
+      - ./jeecg-boot/db/jeecgboot-mysql-5.7.sql:/docker-entrypoint-initdb.d/01-jeecgboot-mysql.sql:ro
+      - ./jeecg-boot/jeecg-module-system/jeecg-system-start/src/main/resources/flyway/sql/mysql/V3.9.5_2__textbook_session_history.sql:/docker-entrypoint-initdb.d/02-textbook-session-history.sql:ro
+      - ./jeecg-boot/jeecg-module-system/jeecg-system-start/src/main/resources/flyway/sql/mysql/V3.9.5_3__airag_chat_history.sql:/docker-entrypoint-initdb.d/03-airag-chat-history.sql:ro
+      - ./jeecg-boot/db/chat-history-menu.sql:/docker-entrypoint-initdb.d/04-chat-history-menu.sql:ro
+      - ./jeecg-boot/db/mianyang-consult-menu.sql:/docker-entrypoint-initdb.d/05-mianyang-consult-menu.sql:ro
+      - ./jeecg-boot/db/textbook-agent-menu.sql:/docker-entrypoint-initdb.d/06-textbook-agent-menu.sql:ro
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-uroot", "-proot"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  jeecg-local-redis:
+    image: redis:7-alpine
+    container_name: jeecg-local-redis
+    restart: unless-stopped
+    ports:
+      - "16379:6379"
+    volumes:
+      - jeecg_local_redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  jeecg-local-pgvector:
+    image: pgvector/pgvector:pg16
+    container_name: jeecg-local-pgvector
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: jeecg_pgvector
+      TZ: Asia/Shanghai
+    ports:
+      - "15432:5432"
+    volumes:
+      - jeecg_local_pgvector_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d jeecg_pgvector"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  jeecg_local_mysql_data:
+  jeecg_local_redis_data:
+  jeecg_local_pgvector_data:

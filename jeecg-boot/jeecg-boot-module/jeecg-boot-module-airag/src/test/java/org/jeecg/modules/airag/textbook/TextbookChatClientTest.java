@@ -51,7 +51,7 @@ class TextbookChatClientTest {
         Map<String, Object> hit = new LinkedHashMap<>();
         hit.put("titlePath", "初识心理问题 / （1）定义");
         hit.put("sectionId", "sec-1");
-        hit.put("dataHash", "hash-1");
+        hit.put("ref", "hash-1");
         hit.put("textbookId", "1111111111111111111");
         hit.put("unitId", "2222222222222222222");
         hit.put("lessonId", "3333333333333333333");
@@ -65,6 +65,8 @@ class TextbookChatClientTest {
         Map<String, Object> citation = citations.get(0);
         assertEquals("初识心理问题 / （1）定义", citation.get("titlePath"));
         assertEquals("sec-1", citation.get("sectionId"));
+        assertEquals("hash-1", citation.get("ref"));
+        assertFalse(citation.containsKey("dataHash"));
         assertEquals("1111111111111111111", citation.get("textbookId"));
         assertEquals("2222222222222222222", citation.get("unitId"));
         assertEquals("3333333333333333333", citation.get("lessonId"));

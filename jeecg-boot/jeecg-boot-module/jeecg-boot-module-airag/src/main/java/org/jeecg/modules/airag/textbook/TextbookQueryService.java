@@ -1,15 +1,25 @@
 package org.jeecg.modules.airag.textbook;
 
+import com.alibaba.fastjson.JSON;
+import com.alibaba.fastjson.JSONObject;
+
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.text.Normalizer;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * 教材目录、章节、图谱的只读查询。
@@ -136,7 +146,7 @@ public final class TextbookQueryService {
     /** 目录树：按课时或父节点分页读取标题节点，不含正文。 */
     public List<Map<String, Object>> listOutline(String lessonId, String parentId, Integer limit) throws SQLException {
         int size = clamp(limit);
-        StringBuilder sql = new StringBuilder("SELECT s.id,s.data_hash,s.title,s.level,s.parent_id,s.ordinal,"
+        StringBuilder sql = new StringBuilder("SELECT s.id,s.source_ref,s.title,s.level,s.parent_id,s.ordinal,"
                 + "s.title_path,l.lesson_id,l.unit_id,l.textbook_id FROM airag_textbook_section s"
                 + " JOIN airag_textbook_lesson l ON l.import_id=s.import_id AND l.id=s.lesson_record_id"
                 + " WHERE s.import_id=?");
@@ -159,7 +169,7 @@ public final class TextbookQueryService {
                 while (rows.next()) {
                     Map<String, Object> item = new LinkedHashMap<>();
                     item.put("sectionId", rows.getString("id"));
-                    item.put("dataHash", rows.getString("data_hash"));
+                    item.put("ref", rows.getString("source_ref"));
                     item.put("title", rows.getString("title"));
                     item.put("level", rows.getInt("level"));
                     item.put("parentId", rows.getString("parent_id"));
@@ -279,7 +289,7 @@ public final class TextbookQueryService {
         }
     }
 
-    /** 保留定位、引用及课时筛选字段，不下发 dataHash、ordinal、parentId、textbookId、unitId。 */
+    /** 保留定位、引用及课时筛选字段，不下发 ref、ordinal、parentId、textbookId、unitId。 */
     static Map<String, Object> outlineNode(String sectionId, String title, int level, String titlePath,
                                           String lessonId) {
         Map<String, Object> item = new LinkedHashMap<>();
@@ -348,7 +358,7 @@ public final class TextbookQueryService {
     public Map<String, Object> getSection(String sectionId, Integer maxChars) throws SQLException {
         int limit = maxChars == null || maxChars <= 0 ? DEFAULT_SECTION_CHARS : Math.min(maxChars, 20000);
         Map<String, Object> result = new LinkedHashMap<>();
-        try (PreparedStatement statement = mysql.prepareStatement("SELECT s.id,s.data_hash,s.title,s.level,"
+        try (PreparedStatement statement = mysql.prepareStatement("SELECT s.id,s.source_ref,s.title,s.level,"
                 + "s.title_path,s.content,l.textbook_id,l.unit_id,l.lesson_id,l.filename FROM airag_textbook_section s"
                 + " JOIN airag_textbook_lesson l ON l.import_id=s.import_id AND l.id=s.lesson_record_id"
                 + " WHERE s.import_id=? AND s.id=?")) {
@@ -359,7 +369,7 @@ public final class TextbookQueryService {
                 String content = rows.getString("content");
                 boolean truncated = content != null && content.length() > limit;
                 result.put("sectionId", rows.getString("id"));
-                result.put("dataHash", rows.getString("data_hash"));
+                result.put("ref", rows.getString("source_ref"));
                 result.put("title", rows.getString("title"));
                 result.put("level", rows.getInt("level"));
                 result.put("titlePath", rows.getString("title_path"));
@@ -391,6 +401,153 @@ public final class TextbookQueryService {
             }
         }
         return result;
+    }
+
+    public Map<String, Object> searchGraph(String query, int maxEntities, int maxRelations) throws SQLException {
+        Map<String, Object> result = new LinkedHashMap<>();
+        List<Map<String, Object>> entities = new ArrayList<>();
+        List<Map<String, Object>> relations = new ArrayList<>();
+        result.put("entities", entities);
+        result.put("relations", relations);
+        result.put("sectionIds", List.of());
+        if (query == null || query.isBlank() || maxEntities <= 0) return result;
+        String normalizedQuery = normalizeGraphText(query);
+        Set<String> terms = graphTerms(normalizedQuery);
+        List<GraphEntity> ranked = new ArrayList<>();
+        try (PreparedStatement statement = mysql.prepareStatement(
+                "SELECT id,payload FROM airag_textbook_graph_entity WHERE import_id=? ORDER BY id")) {
+            statement.setString(1, runId);
+            try (ResultSet rows = statement.executeQuery()) {
+                while (rows.next()) {
+                    JSONObject payload = JSON.parseObject(rows.getString("payload"));
+                    int score = graphScore(payload, normalizedQuery, terms);
+                    if (score > 0) ranked.add(new GraphEntity(rows.getString("id"), payload, score));
+                }
+            }
+        }
+        ranked.sort(Comparator.comparingInt(GraphEntity::score).reversed().thenComparing(GraphEntity::id));
+        List<GraphEntity> selected = ranked.stream().limit(Math.min(maxEntities, MAX_LIMIT)).toList();
+        if (selected.isEmpty()) return result;
+        Set<String> entityIds = new LinkedHashSet<>();
+        for (GraphEntity entity : selected) {
+            entityIds.add(entity.id());
+            Map<String, Object> summary = new LinkedHashMap<>();
+            summary.put("id", entity.id());
+            summary.put("name", graphEntityName(entity.payload(), entity.id()));
+            summary.put("description", entity.payload().getString("description"));
+            summary.put("sectionTitlePaths", List.of());
+            entities.add(summary);
+        }
+        Set<String> linkedIds = new LinkedHashSet<>(entityIds);
+        if (maxRelations > 0) {
+            String placeholders = String.join(",", Collections.nCopies(entityIds.size(), "?"));
+            try (PreparedStatement statement = mysql.prepareStatement("SELECT r.id,r.source_id,r.target_id,r.payload,"
+                    + "source.payload source_payload,target.payload target_payload FROM airag_textbook_graph_relation r"
+                    + " LEFT JOIN airag_textbook_graph_entity source ON source.import_id=r.import_id AND source.id=r.source_id"
+                    + " LEFT JOIN airag_textbook_graph_entity target ON target.import_id=r.import_id AND target.id=r.target_id"
+                    + " WHERE r.import_id=? AND (r.source_id IN (" + placeholders + ") OR r.target_id IN ("
+                    + placeholders + ")) ORDER BY r.id LIMIT ?")) {
+                statement.setString(1, runId);
+                int parameter = 2;
+                for (String id : entityIds) statement.setString(parameter++, id);
+                for (String id : entityIds) statement.setString(parameter++, id);
+                statement.setInt(parameter, Math.min(maxRelations, MAX_LIMIT));
+                try (ResultSet rows = statement.executeQuery()) {
+                    while (rows.next()) {
+                        String sourceId = rows.getString("source_id");
+                        String targetId = rows.getString("target_id");
+                        JSONObject payload = JSON.parseObject(rows.getString("payload"));
+                        Map<String, Object> relation = new LinkedHashMap<>();
+                        relation.put("sourceId", sourceId);
+                        relation.put("targetId", targetId);
+                        relation.put("source", firstGraphText(payload.getString("source_text"),
+                                graphEntityName(JSON.parseObject(rows.getString("source_payload")), sourceId)));
+                        relation.put("relation", firstGraphText(payload.getString("label"), payload.getString("text")));
+                        relation.put("target", firstGraphText(payload.getString("target_text"),
+                                graphEntityName(JSON.parseObject(rows.getString("target_payload")), targetId)));
+                        relations.add(relation);
+                        if (sourceId != null && !sourceId.isBlank()) linkedIds.add(sourceId);
+                        if (targetId != null && !targetId.isBlank()) linkedIds.add(targetId);
+                    }
+                }
+            }
+        }
+        Map<String, Map<String, String>> sectionsByEntity = new LinkedHashMap<>();
+        String placeholders = String.join(",", Collections.nCopies(linkedIds.size(), "?"));
+        try (PreparedStatement statement = mysql.prepareStatement("SELECT DISTINCT g.entity_id,g.section_id,s.title_path,s.ordinal"
+                + " FROM airag_textbook_graph_link g JOIN airag_textbook_section s ON s.import_id=g.import_id AND s.id=g.section_id"
+                + " WHERE g.import_id=? AND g.status='matched' AND g.entity_id IN (" + placeholders + ")"
+                + " ORDER BY s.ordinal,g.section_id,g.entity_id")) {
+            statement.setString(1, runId);
+            int parameter = 2;
+            for (String id : linkedIds) statement.setString(parameter++, id);
+            try (ResultSet rows = statement.executeQuery()) {
+                while (rows.next()) {
+                    sectionsByEntity.computeIfAbsent(rows.getString("entity_id"), ignored -> new LinkedHashMap<>())
+                            .put(rows.getString("section_id"), rows.getString("title_path"));
+                }
+            }
+        }
+        for (Map<String, Object> entity : entities) {
+            entity.put("sectionTitlePaths", new ArrayList<>(new LinkedHashSet<>(sectionsByEntity
+                    .getOrDefault(String.valueOf(entity.get("id")), Map.of()).values())));
+        }
+        Set<String> sectionIds = new LinkedHashSet<>();
+        for (String id : linkedIds) sectionIds.addAll(sectionsByEntity.getOrDefault(id, Map.of()).keySet());
+        result.put("sectionIds", new ArrayList<>(sectionIds));
+        return result;
+    }
+
+    private record GraphEntity(String id, JSONObject payload, int score) {
+    }
+
+    private static int graphScore(JSONObject payload, String query, Set<String> terms) {
+        if (payload == null) return 0;
+        int score = 0;
+        for (String field : List.of("normalized_name", "text", "description", "code")) {
+            String value = normalizeGraphText(payload.getString(field));
+            if (value.isBlank()) continue;
+            int weight = "description".equals(field) ? 1 : 8;
+            if (value.length() >= 2 && query.contains(value)) score += weight * (20 + value.length());
+            for (String term : terms) {
+                if (value.contains(term)) score += weight * term.length();
+            }
+        }
+        return score;
+    }
+
+    private static Set<String> graphTerms(String query) {
+        Set<String> terms = new LinkedHashSet<>();
+        if (query.length() >= 2) terms.add(query);
+        Matcher words = Pattern.compile("[\\p{IsHan}]+|[\\p{L}\\p{N}]+").matcher(query);
+        while (words.find()) {
+            String word = words.group();
+            if (word.length() >= 2) terms.add(word);
+            if (!word.codePoints().allMatch(codePoint -> Character.UnicodeScript.of(codePoint) == Character.UnicodeScript.HAN)) {
+                continue;
+            }
+            int[] codePoints = word.codePoints().toArray();
+            for (int index = 0; index + 1 < codePoints.length; index++) {
+                terms.add(new String(codePoints, index, 2));
+            }
+        }
+        return terms;
+    }
+
+    private static String normalizeGraphText(String value) {
+        return value == null ? "" : Normalizer.normalize(value, Normalizer.Form.NFKC).toLowerCase(Locale.ROOT).trim();
+    }
+
+    private static String graphEntityName(JSONObject payload, String fallback) {
+        return payload == null ? fallback : firstGraphText(payload.getString("normalized_name"),
+                payload.getString("text"), payload.getString("code"), fallback);
+    }
+
+    private static String firstGraphText(String... values) {
+        for (String value : values) {
+            if (value != null && !value.isBlank()) return value;
+        }
+        return "";
     }
 
     /** 实体一跳关系；推断来源如实标注，不当作教材原文。 */
@@ -441,10 +598,10 @@ public final class TextbookQueryService {
         if (keyword == null || keyword.isBlank()) throw new IllegalArgumentException("请提供章节关键词");
         int size = clamp(limit);
         List<Map<String, Object>> result = new ArrayList<>();
-        try (PreparedStatement statement = mysql.prepareStatement("SELECT s.id,s.data_hash,s.title,s.title_path,"
+        try (PreparedStatement statement = mysql.prepareStatement("SELECT s.id,s.source_ref,s.title,s.title_path,"
                 + "l.lesson_id,l.unit_id,l.textbook_id FROM airag_textbook_section s"
                 + " JOIN airag_textbook_lesson l ON l.import_id=s.import_id AND l.id=s.lesson_record_id"
-                + " WHERE s.import_id=? AND (s.title LIKE ? OR s.title_path LIKE ? OR s.data_hash=?)"
+                + " WHERE s.import_id=? AND (s.title LIKE ? OR s.title_path LIKE ? OR s.source_ref=?)"
                 + " ORDER BY s.ordinal LIMIT ?")) {
             statement.setString(1, runId);
             statement.setString(2, "%" + keyword + "%");
@@ -455,7 +612,7 @@ public final class TextbookQueryService {
                 while (rows.next()) {
                     Map<String, Object> item = new LinkedHashMap<>();
                     item.put("sectionId", rows.getString("id"));
-                    item.put("dataHash", rows.getString("data_hash"));
+                    item.put("ref", rows.getString("source_ref"));
                     item.put("title", rows.getString("title"));
                     item.put("titlePath", rows.getString("title_path"));
                     item.put("textbookId", rows.getString("textbook_id"));
@@ -469,7 +626,7 @@ public final class TextbookQueryService {
     }
 
     private Map<String, Object> getSectionMeta(String sectionId) throws SQLException {
-        try (PreparedStatement statement = mysql.prepareStatement("SELECT s.id,s.data_hash,s.title,s.level,"
+        try (PreparedStatement statement = mysql.prepareStatement("SELECT s.id,s.source_ref,s.title,s.level,"
                 + "s.title_path,l.textbook_id,l.unit_id,l.lesson_id FROM airag_textbook_section s"
                 + " JOIN airag_textbook_lesson l ON l.import_id=s.import_id AND l.id=s.lesson_record_id"
                 + " WHERE s.import_id=? AND s.id=?")) {
@@ -479,7 +636,7 @@ public final class TextbookQueryService {
                 if (!rows.next()) return null;
                 Map<String, Object> item = new LinkedHashMap<>();
                 item.put("sectionId", rows.getString("id"));
-                item.put("dataHash", rows.getString("data_hash"));
+                item.put("ref", rows.getString("source_ref"));
                 item.put("title", rows.getString("title"));
                 item.put("level", rows.getInt("level"));
                 item.put("titlePath", rows.getString("title_path"));
