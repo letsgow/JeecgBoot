@@ -17,6 +17,8 @@ import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.http.MediaType;
+import org.springframework.http.converter.StringHttpMessageConverter;
+import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
 import org.springframework.mock.env.MockEnvironment;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
@@ -61,7 +63,9 @@ class TextbookChatPersistenceTest {
                 new MockEnvironment().withProperty("jeecg.textbook.llm-trace", "off"));
         TextbookChatController controller = new TextbookChatController();
         ReflectionTestUtils.setField(controller, "textbookChatService", service);
-        mvc = MockMvcBuilders.standaloneSetup(controller).build();
+        mvc = MockMvcBuilders.standaloneSetup(controller)
+                .setMessageConverters(new StringHttpMessageConverter(StandardCharsets.UTF_8),
+                        new MappingJackson2HttpMessageConverter()).build();
         var session = new TextbookSessionService.SessionView("session-a", "business-u", "101", "202", "标题", 2, new Date());
         turn = new TextbookSessionService.StartedTurn(session, "request-a", 2, System.currentTimeMillis() + 150000, null);
     }

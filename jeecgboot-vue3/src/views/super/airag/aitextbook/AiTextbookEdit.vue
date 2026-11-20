@@ -88,7 +88,7 @@
     </div>
 
     <!-- 知识库选择弹窗 -->
-    <AiAppAddKnowledgeModal @register="registerKnowledgeModal" @success="handleKnowledgeSuccess" />
+    <AiAppAddKnowledgeModal type="textbook" @register="registerKnowledgeModal" @success="handleKnowledgeSuccess" />
   </div>
 </template>
 

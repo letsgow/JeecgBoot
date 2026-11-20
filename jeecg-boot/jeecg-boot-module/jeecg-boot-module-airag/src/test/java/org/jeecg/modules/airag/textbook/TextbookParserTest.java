@@ -54,7 +54,7 @@ class TextbookParserTest {
         assertEquals(parent.id(), extra.parentId());
         assertEquals("父级 / 扩展内容", extra.titlePath());
         assertTrue(child.content().contains("### 假标题"));
-        assertNull(bundle.sections().get(5).dataHash());
+        assertNull(bundle.sections().get(5).ref());
         assertEquals("Setext 标题", byHash(bundle, "setext").title());
         checkOffsetsAndCoverage(bundle);
     }
@@ -104,7 +104,7 @@ class TextbookParserTest {
             }
             assertEquals(section.content().length(), covered);
             // 带锚点的章节，其锚点 id 必须落在某个 MySQL 分片正文里，供按 id 与图谱对应。
-            if (section.dataHash() != null) {
+            if (section.ref() != null) {
                 assertTrue(sectionChunks.stream().anyMatch(c -> c.content().contains("{data-hash=")));
             }
         }
@@ -161,7 +161,7 @@ class TextbookParserTest {
         var matched = bundle.graphLinks().stream().filter(l -> l.status().equals("matched")).toList();
         assertEquals(2, matched.size());
         assertEquals(Set.of(LESSON, OTHER), matched.stream().map(TextbookParser.GraphLink::lessonId).collect(Collectors.toSet()));
-        var ambiguous = bundle.graphLinks().stream().filter(l -> l.dataHash() != null && l.dataHash().equals("shared")).findFirst().orElseThrow();
+        var ambiguous = bundle.graphLinks().stream().filter(l -> l.ref() != null && l.ref().equals("shared")).findFirst().orElseThrow();
         assertEquals("ambiguous", ambiguous.status());
         assertNull(ambiguous.sectionId());
         assertNull(ambiguous.lessonId());
@@ -241,7 +241,7 @@ class TextbookParserTest {
         var field = TextbookParser.class.getDeclaredField("VERSION");
         field.setAccessible(true);
         String version = (String) field.get(null);
-        assertEquals("textbook-parser-v3", version);
+        assertEquals("textbook-parser-v6", version);
         // 相同输入重复解析指纹稳定；版本常量已随规则变更递增。
         assertEquals(bundle.fingerprint(), parse(emptyGraph()).fingerprint());
     }
@@ -308,7 +308,7 @@ class TextbookParserTest {
     }
 
     private static TextbookParser.Section byHash(TextbookParser.Bundle bundle, String hash) {
-        return bundle.sections().stream().filter(s -> hash.equals(s.dataHash())).findFirst().orElseThrow();
+        return bundle.sections().stream().filter(s -> hash.equals(s.ref())).findFirst().orElseThrow();
     }
 
     private static void checkOffsetsAndCoverage(TextbookParser.Bundle bundle) {
@@ -383,7 +383,7 @@ class TextbookParserTest {
                 if (link.sectionId() != null) {
                     var section = sections.get(link.sectionId());
                     var lesson = lessons.get(section.lessonRecordId());
-                    assertEquals(link.dataHash(), section.dataHash());
+                    assertEquals(link.ref(), section.ref());
                     assertEquals(link.textbookId(), lesson.textbookId());
                     assertEquals(link.unitId(), lesson.unitId());
                     assertEquals(link.lessonId(), lesson.lessonId());

@@ -2,6 +2,7 @@
 """Build and run the development textbook CLI without starting the web application."""
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -39,9 +40,10 @@ def command(args):
         "--config": str(BACKEND / "jeecg-module-system/jeecg-system-start/src/main/resources/application-dev.yml"),
         "--knowledge-id": "2110277173271003137",
     }
-    if not any(mode in args for mode in ("--query", "--ask", "--verify", "--help", "--coverage")):
-        defaults.update({"--markdown-dir": str(BACKEND.parent / "doc/markdown"),
-                         "--graph": str(BACKEND.parent / "doc/graph.json")})
+    if not any(mode in args for mode in ("--query", "--ask", "--chat", "--verify", "--help", "--coverage")):
+        defaults["--graph"] = str(BACKEND.parent / "doc/graph.json")
+        if "--blocks-dir" not in args and "--markdown-dir" not in args:
+            defaults["--blocks-dir"] = str(BACKEND.parent / "doc/blocks")
     for key, value in defaults.items():
         if key not in args:
             args = [key, value, *args]
@@ -54,18 +56,23 @@ def main():
     testing = args == ["--self-test"]
     mvn = shutil.which("mvn", path=env.get("PATH"))
     if not mvn:
+        cached = sorted((Path.home() / ".m2/wrapper/dists").glob("apache-maven-*/**/bin/mvn"))
+        mvn = str(cached[-1]) if cached else None
+    if not mvn:
         raise RuntimeError("需要项目现有 Maven；请先安装开发工具或配置 PATH")
-    # 离线模式只使用已安装依赖，不修改 ~/.m2 或尝试下载插件。
-    subprocess.run([mvn, "-o", "-q", "-f", str(BACKEND / "pom.xml"),
-                    "-pl", "jeecg-boot-module/jeecg-boot-module-airag", "-am", "test-compile" if testing else "compile",
-                    "org.apache.maven.plugins:maven-dependency-plugin:2.10:build-classpath",
-                    "-DskipTests=true", "-Dmdep.outputFile=target/textbook-classpath.txt"],
-                   env=env, check=True)
-    dependency_path = (MODULE / "target/textbook-classpath.txt").read_text().strip()
-    classpath = os.pathsep.join([str(MODULE / "target/classes"), dependency_path])
+    result = subprocess.run([mvn, "-o", "-X", "-Dstyle.color=never", "-f", str(BACKEND / "pom.xml"),
+                             "-pl", "jeecg-boot-module/jeecg-boot-module-airag", "-am",
+                             "test-compile" if testing else "compile", "-DskipTests=true"],
+                            env=env, capture_output=True, text=True, check=False)
+    if result.returncode:
+        errors = [line for line in result.stdout.splitlines() if "[ERROR]" in line]
+        for line in errors[-40:]:
+            print(line, file=sys.stderr)
+        raise RuntimeError("离线 Maven 编译失败，未运行教材 CLI 或测试")
+    classpath = compiler_classpath(result.stdout, testing)
+    (MODULE / "target/textbook-classpath.txt").write_text(classpath)
     main_class = MAIN
     if testing:
-        classpath = str(MODULE / "target/test-classes") + os.pathsep + classpath
         main_class = "org.jeecg.modules.airag.textbook.TextbookTestRunner"
         args = []
     else:
@@ -74,6 +81,21 @@ def main():
     return subprocess.run([java, "-Dorg.slf4j.simpleLogger.defaultLogLevel=warn", *mockito_agent(testing, classpath),
                            "-cp", classpath,
                            main_class, *args], env=env, check=False).returncode
+
+
+def compiler_classpath(output, testing):
+    output = re.sub(r"\x1b\[[0-9;]*m", "", output)
+    field = "testPath" if testing else "compilePath"
+    matches = re.findall(rf"\b{field}\s*=\s*\[([^\r\n]*)\]", output)
+    if not matches:
+        raise RuntimeError(f"无法读取 Maven 编译器的 {field}；未运行教材 CLI 或测试")
+    paths = matches[-1].split(", ")
+    primary = [str(MODULE / "target/test-classes")] if testing else []
+    primary.append(str(MODULE / "target/classes"))
+    entries = list(dict.fromkeys(primary + paths))
+    if not all(Path(entry).exists() for entry in entries):
+        raise RuntimeError("Maven 编译器 classpath 含不存在的本地路径，未运行教材 CLI 或测试")
+    return os.pathsep.join(entries)
 
 
 def mockito_agent(testing, classpath):

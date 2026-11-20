@@ -16,6 +16,7 @@ export enum Api {
   chunk = '/airag/textbook/chunk',
   knowledgeList = '/airag/knowledge/list',
   sourceList = '/airag/textbook/source/list',
+  sourceDetail = '/airag/textbook/source/detail',
   sourceUploadTextbook = '/airag/textbook/source/uploadTextbook',
   sourceUploadGraph = '/airag/textbook/source/uploadGraph',
   sourceDelete = '/airag/textbook/source/delete',
@@ -134,7 +135,8 @@ export interface TextbookTurnView {
   /** 意图对象，原样回传 */
   intent: any;
   /** 工具调用轨迹，原样回传；hits 里只有分片标识，正文需另查 */
-  tools: any[];
+  tools: TextbookToolEvent[];
+  citations?: TextbookHit[];
   createTime: string;
 }
 
@@ -158,6 +160,91 @@ export interface TextbookHistoryPage {
 export interface TextbookSessionPage {
   records: TextbookSessionView[];
   total: number;
+}
+
+export interface SourceRef {
+  blockId: string;
+  startOffset: number;
+  endOffset: number;
+  ref?: string;
+  type?: string;
+  text?: string;
+}
+
+export interface TextbookHit {
+  chunkId: string;
+  importId?: string;
+  sectionId?: string;
+  lessonRecordId?: string;
+  textbookId?: string;
+  unitId?: string;
+  lessonId?: string;
+  titlePath?: string;
+  ref?: string;
+  score?: number;
+}
+
+export interface TextbookToolStep {
+  action?: string;
+  summary?: string;
+  mode?: string;
+  entities?: string[];
+  relations?: string[];
+  sections?: string[];
+}
+
+export interface TextbookToolEvent {
+  toolName: string;
+  arguments?: string | Record<string, unknown>;
+  resultLength?: number;
+  hitCount?: number;
+  hits?: TextbookHit[];
+  resultPreview?: string;
+  step?: TextbookToolStep;
+}
+
+export interface TextbookChunkDetail extends TextbookHit {
+  ordinal?: number;
+  content: string;
+  startOffset?: number | null;
+  endOffset?: number | null;
+  headingBlockId?: string | null;
+  title?: string;
+  level?: number;
+  unitId?: string;
+  filename?: string;
+  sourceRefs?: SourceRef[] | null;
+}
+
+export type TextbookSourceCategory = 'textbook' | 'graph';
+
+export interface TextbookSourceItem {
+  id: string;
+  category: TextbookSourceCategory;
+  filename: string;
+  textbookId: string | null;
+  unitId: string | null;
+  lessonId: string | null;
+  size: number;
+  createTime: string;
+  contentFormat?: 'blocks' | 'graph' | 'markdown';
+}
+
+export interface TextbookSourceDetail extends TextbookSourceItem {
+  content: string;
+}
+
+export interface TextbookSourceParams {
+  knowledgeId: string;
+  category?: TextbookSourceCategory;
+  textbookId?: string;
+}
+
+export interface TextbookResult<T> {
+  success: boolean;
+  code: number;
+  message?: string;
+  result: T;
 }
 
 // ==================== 教材会话（MySQL 全历史 + 恢复 / 列表 / 删除） ====================
@@ -307,8 +394,8 @@ export const deleteApp = (params, handleSuccess) => {
  * sessionId 省略或为空时新建会话，调用方须保存 SSE session 事件中的新 ID。
  * 未拿到新 ID 时再次空值提交会另建会话；需要首次请求可幂等重试时先调用 session/open。
  *
- * 注意：tool 事件里只带分片标识（chunkId/titlePath/score），
- * 正文需再用 textbookChunkDetail 按 chunkId 拉取。
+ * 注意：tool 事件里只带轻量命中标识（含 importId / lessonRecordId / textbookId），
+ * 正文与 sourceRefs 需再用 textbookChunkDetail 按 chunkId 和可选 importId 拉取。
  *
  * 事件协议：session / intent / tool / message / done / error。
  * done / error 中 persist=saved 表示终态已保存；只有 done.status=ok 表示生成成功。
@@ -342,11 +429,11 @@ export const textbookChat = (params: {
  * 问答的 SSE 事件里只带分片标识，调试面板展开某条分片时才调用本接口，
  * 避免把正文塞进 SSE 事件。
  *
- * @param params { knowledgeId, chunkId }
+ * @param params { knowledgeId, chunkId, importId? }
  */
-export const textbookChunkDetail = async (params: { knowledgeId: string; chunkId: string }) => {
+export const textbookChunkDetail = async (params: { knowledgeId: string; chunkId: string; importId?: string }): Promise<TextbookChunkDetail> => {
   const body = await defHttp.get({ url: Api.chunk, params }, RAW_RESULT_REQUEST_OPTIONS);
-  return unwrapTextbookResult<Record<string, any>>(body, '查询分片失败');
+  return unwrapTextbookResult<TextbookChunkDetail>(body, '查询分片失败');
 };
 
 // ==================== 教材知识库「教材 / 知识图谱」分类上传 ====================
@@ -354,18 +441,22 @@ export const textbookChunkDetail = async (params: { knowledgeId: string; chunkId
 /**
  * 查询教材知识库已上传的「教材 / 图谱」暂存清单（不含正文）。
  *
- * @param params { knowledgeId, category? } category 为 textbook / graph，留空返回全部
+ * @param params { knowledgeId, category?, textbookId? } category 为 textbook / graph，留空返回全部
  */
-export const textbookSourceList = (params: { knowledgeId: string; category?: string }) => {
-  return defHttp.get({ url: Api.sourceList, params }, { isTransformResponse: false });
+export const textbookSourceList = (params: TextbookSourceParams) => {
+  return defHttp.get<TextbookResult<TextbookSourceItem[]>>({ url: Api.sourceList, params }, { isTransformResponse: false });
+};
+
+export const textbookSourceDetail = (params: { knowledgeId: string; id: string }) => {
+  return defHttp.get<TextbookResult<TextbookSourceDetail>>({ url: Api.sourceDetail, params }, RAW_RESULT_REQUEST_OPTIONS);
 };
 
 /**
- * 上传单个教材 Markdown 文件。
+ * 上传单个 lesson 块 JSON 文件（meta + blocks）或教材 Markdown，由后端自动转换为课时块 JSON。
  *
  * 浏览器一次只可靠提交一个文件，选择整个文件夹时由调用方逐个调用本接口。
  *
- * @param file 教材 .md 文件
+ * @param file 教材课时 .json 或旧版教材 .md 文件
  * @param knowledgeId 目标教材知识库 id
  */
 export const textbookSourceUpload = (file: File, knowledgeId: string) => {
@@ -373,13 +464,18 @@ export const textbookSourceUpload = (file: File, knowledgeId: string) => {
 };
 
 /**
- * 上传知识图谱 graph.json（同一知识库只保留一份）。
+ * 上传知识图谱 graph.json（可按教材隔离）。
  *
  * @param file graph.json 文件
  * @param knowledgeId 目标教材知识库 id
+ * @param textbookId 可选的教材业务 ID
  */
-export const textbookGraphUpload = (file: File, knowledgeId: string) => {
-  return defHttp.uploadFile({ url: Api.sourceUploadGraph }, { file, data: { knowledgeId } }, { isReturnResponse: true });
+export const textbookGraphUpload = (file: File, knowledgeId: string, textbookId?: string) => {
+  return defHttp.uploadFile(
+    { url: Api.sourceUploadGraph },
+    { file, data: { knowledgeId, ...(textbookId ? { textbookId } : {}) } },
+    { isReturnResponse: true }
+  );
 };
 
 /**
@@ -392,11 +488,11 @@ export const textbookSourceDelete = (params: { knowledgeId: string; ids: string 
 };
 
 /**
- * 清空暂存文件；category 留空时清空全部。
+ * 清空暂存文件；category 留空时清空指定教材全部分类，textbookId 留空时不限定教材。
  *
- * @param params { knowledgeId, category? }
+ * @param params { knowledgeId, category?, textbookId? }
  */
-export const textbookSourceClear = (params: { knowledgeId: string; category?: string }) => {
+export const textbookSourceClear = (params: TextbookSourceParams) => {
   return defHttp.post({ url: Api.sourceClear, params }, { joinParamsToUrl: true, isTransformResponse: false });
 };
 
@@ -405,8 +501,8 @@ export const textbookSourceClear = (params: { knowledgeId: string; category?: st
  *
  * 构建包含远端向量化，耗时可能较长，这里单独放宽超时。
  *
- * @param params { knowledgeId }
+ * @param params { knowledgeId, textbookId? }
  */
-export const textbookSourceBuild = (params: { knowledgeId: string }) => {
+export const textbookSourceBuild = (params: { knowledgeId: string; textbookId?: string }) => {
   return defHttp.post({ url: Api.sourceBuild, params, timeout: 30 * 60 * 1000 }, { joinParamsToUrl: true, isTransformResponse: false });
 };

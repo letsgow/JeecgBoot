@@ -99,6 +99,17 @@ class TextbookPromptBuilderTest {
     }
 
     @Test
+    void graphGuidancePrioritizesConceptsAndRelationsButOnlyHitsAreTextEvidence() {
+        String prompt = TextbookPromptBuilder.TOOL_SYSTEM_PROMPT;
+        assertTrue(prompt.contains("优先调用 searchByGraph"));
+        assertTrue(prompt.contains("概念定义"));
+        assertTrue(prompt.contains("跨章节主题"));
+        assertTrue(prompt.contains("自动兜底"));
+        assertTrue(prompt.contains("正文以 hits 为准"));
+        assertTrue(TextbookPromptBuilder.buildRouteHint(Map.of("category", "LOCAL_FACT")).contains("searchByGraph"));
+    }
+
+    @Test
     void routeHintsUseCompleteOutlineAndDoNotConfuseRecallWithChapterReading() {
         String global = TextbookPromptBuilder.buildRouteHint(Map.of("category", "GLOBAL"));
         assertTrue(global.contains("getBookOutline"));

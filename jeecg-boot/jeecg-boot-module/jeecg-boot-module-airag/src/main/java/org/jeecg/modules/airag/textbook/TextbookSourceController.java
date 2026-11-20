@@ -16,13 +16,14 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
  * 教材知识库的「教材 / 知识图谱」分类上传与构建接口。
  *
  * <p>与命令行导入共用同一套解析与入库逻辑（{@link TextbookImportService}）：
- * 教材 Markdown 与知识图谱 graph.json 分开上传暂存，用户点「构建」时再合并成
+ * 教材块 JSON 与知识图谱 graph.json 分开上传暂存，用户点「构建」时再合并成
  * 一个导入版本并构建向量索引。教材问答链路直接读取构建结果。</p>
  *
  * <p>当前为开发接入阶段，沿用教材模块的 {@code @IgnoreAuth} 免登录；上线前必须补鉴权。</p>
@@ -36,7 +37,7 @@ public class TextbookSourceController {
     private Environment environment;
 
     /**
-     * 上传单个教材 Markdown 源文件。
+     * 上传单个课时的块 JSON 或 Markdown 源文件。
      *
      * <p>浏览器一次只能可靠地提交一个文件，页面按文件夹批量选择时逐个调用本接口。</p>
      */
@@ -45,20 +46,38 @@ public class TextbookSourceController {
     public Result<?> uploadTextbook(@RequestParam("knowledgeId") String knowledgeId,
                                     @RequestParam("file") MultipartFile file) {
         return execute(knowledgeId, service -> {
+            if (file == null || file.getOriginalFilename() == null) {
+                throw new IllegalArgumentException("教材上传仅接受 .json 或 .md 文件");
+            }
+            String filename = file.getOriginalFilename().replace('\\', '/');
+            filename = filename.substring(filename.lastIndexOf('/') + 1);
+            String suffix = filename.toLowerCase(Locale.ROOT);
+            if (!suffix.endsWith(".json") && !suffix.endsWith(".md")) {
+                throw new IllegalArgumentException("教材上传仅接受 .json 或 .md 文件");
+            }
+            String content = read(file);
+            if (suffix.endsWith(".md")) {
+                try {
+                    content = new TextbookMarkdownToBlockConverter().convert(filename, content);
+                } catch (java.io.IOException error) {
+                    throw new IllegalArgumentException(filename + "：" + error.getMessage(), error);
+                }
+            }
             List<TextbookSourceInput> files = new ArrayList<>();
-            files.add(new TextbookSourceInput(file.getOriginalFilename(), read(file)));
+            files.add(new TextbookSourceInput(filename, content));
             List<Map<String, Object>> sources = service.saveTextbookSources(files);
             return Result.OK("教材文件已上传", sources);
         });
     }
 
-    /** 上传知识图谱 graph.json（同一知识库只保留一份）。 */
+    /** 上传知识图谱 graph.json（每本教材只保留一份）。 */
     @IgnoreAuth
     @PostMapping("/uploadGraph")
     public Result<?> uploadGraph(@RequestParam("knowledgeId") String knowledgeId,
-                                 @RequestParam("file") MultipartFile file) {
+                                 @RequestParam("file") MultipartFile file,
+                                 @RequestParam(value = "textbookId", required = false) String textbookId) {
         return execute(knowledgeId, service ->
-                Result.OK("知识图谱已上传", service.saveGraphSource(file.getOriginalFilename(), read(file))));
+                Result.OK("知识图谱已上传", service.saveGraphSource(file.getOriginalFilename(), read(file), textbookId)));
     }
 
     /**
@@ -69,8 +88,16 @@ public class TextbookSourceController {
     @IgnoreAuth
     @GetMapping("/list")
     public Result<?> list(@RequestParam("knowledgeId") String knowledgeId,
-                          @RequestParam(value = "category", required = false) String category) {
-        return execute(knowledgeId, service -> Result.OK(service.listSources(category)));
+                          @RequestParam(value = "category", required = false) String category,
+                          @RequestParam(value = "textbookId", required = false) String textbookId) {
+        return execute(knowledgeId, service -> Result.OK(service.listSources(category, textbookId)));
+    }
+
+    @IgnoreAuth
+    @GetMapping("/detail")
+    public Result<?> detail(@RequestParam("knowledgeId") String knowledgeId,
+                            @RequestParam("id") String id) {
+        return execute(knowledgeId, service -> Result.OK(service.sourceDetail(id)));
     }
 
     /** 删除指定的暂存文件，ids 为逗号分隔的暂存记录 id。 */
@@ -90,10 +117,11 @@ public class TextbookSourceController {
     @IgnoreAuth
     @PostMapping("/clear")
     public Result<?> clear(@RequestParam("knowledgeId") String knowledgeId,
-                           @RequestParam(value = "category", required = false) String category) {
+                           @RequestParam(value = "category", required = false) String category,
+                           @RequestParam(value = "textbookId", required = false) String textbookId) {
         return execute(knowledgeId, service -> {
-            service.clearSources(category);
-            return Result.OK("已清空", service.listSources(null));
+            service.clearSources(category, textbookId);
+            return Result.OK("已清空", service.listSources(null, textbookId));
         });
     }
 
@@ -104,8 +132,9 @@ public class TextbookSourceController {
      */
     @IgnoreAuth
     @PostMapping("/build")
-    public Result<?> build(@RequestParam("knowledgeId") String knowledgeId) {
-        return execute(knowledgeId, service -> Result.OK("教材索引构建完成", service.buildFromSources()));
+    public Result<?> build(@RequestParam("knowledgeId") String knowledgeId,
+                           @RequestParam(value = "textbookId", required = false) String textbookId) {
+        return execute(knowledgeId, service -> Result.OK("教材索引构建完成", service.buildFromSources(textbookId)));
     }
 
     /** 统一校验知识库 ID、管理服务生命周期并把异常转成 Result。 */
