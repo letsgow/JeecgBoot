@@ -69,14 +69,25 @@ class AiragChatHistoryControllerTest {
                 )
                 """);
         bindUser("10,20", true);
+        mvc = buildMvc(true);
+    }
+
+    /** 大部分用例验证 SaaS 模式下的租户隔离；租户开关关闭时另建一个不隔离的控制器。 */
+    private MockMvc buildMvc(boolean tenantControlEnabled) {
         var serviceProxy = new ProxyFactory(new ChatHistoryQueryService(jdbc));
         serviceProxy.setProxyTargetClass(true);
         serviceProxy.addAdvice(new TransactionInterceptor(new DataSourceTransactionManager(database),
                 new AnnotationTransactionAttributeSource()));
-        var proxy = new ProxyFactory(new AiragChatHistoryController((ChatHistoryQueryService) serviceProxy.getProxy()));
+        var controller = new AiragChatHistoryController((ChatHistoryQueryService) serviceProxy.getProxy()) {
+            @Override
+            boolean tenantControlEnabled() {
+                return tenantControlEnabled;
+            }
+        };
+        var proxy = new ProxyFactory(controller);
         proxy.setProxyTargetClass(true);
         proxy.addAdvisor(new AuthorizationAttributeSourceAdvisor());
-        mvc = MockMvcBuilders.standaloneSetup(proxy.getProxy()).setControllerAdvice(new JeecgBootExceptionHandler()).build();
+        return MockMvcBuilders.standaloneSetup(proxy.getProxy()).setControllerAdvice(new JeecgBootExceptionHandler()).build();
     }
 
     @AfterEach
@@ -285,6 +296,28 @@ class AiragChatHistoryControllerTest {
                 .andExpect(jsonPath("$.result.records[0].conversationId").value("unscoped"));
         mvc.perform(get(PATH + "/list").header(TENANT_HEADER, "10"))
                 .andExpect(jsonPath("$.code").value(510));
+    }
+
+    @Test
+    void tenantControlOffAlwaysReadsTenantlessArchives() throws Exception {
+        bindUser("10,20", true);
+        insert("a", "", "A", "tenantless", "2026-11-17T12:00:00", "无租户归档");
+        insert("b", "10", "A", "tenant-scoped", "2026-11-17T13:00:00", "其它口径归档");
+        var nonTenantMvc = buildMvc(false);
+
+        // 登录用户即使带着租户 10，也只按归档的无租户口径查询，不再返回 510。
+        nonTenantMvc.perform(get(PATH + "/daily").header(TENANT_HEADER, "10"))
+                .andExpect(jsonPath("$.code").value(200))
+                .andExpect(jsonPath("$.result.length()").value(1))
+                .andExpect(jsonPath("$.result[0].sessionCount").value(1));
+        nonTenantMvc.perform(get(PATH + "/list").header(TENANT_HEADER, "10"))
+                .andExpect(jsonPath("$.result.total").value(1))
+                .andExpect(jsonPath("$.result.records[0].conversationId").value("tenantless"));
+        // 请求头缺失（前端未选租户）同样可用，不再要求选择有效租户。
+        nonTenantMvc.perform(get(PATH + "/list"))
+                .andExpect(jsonPath("$.result.total").value(1));
+        nonTenantMvc.perform(get(PATH + "/detail").header(TENANT_HEADER, "10").param("conversationId", "tenant-scoped"))
+                .andExpect(jsonPath("$.code").value(404));
     }
 
     private static void bindUser(String memberships, boolean permitted) {

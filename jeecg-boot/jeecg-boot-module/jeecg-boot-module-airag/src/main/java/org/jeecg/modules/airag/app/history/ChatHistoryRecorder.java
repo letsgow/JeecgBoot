@@ -7,6 +7,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.shiro.SecurityUtils;
 import org.jeecg.common.system.vo.LoginUser;
 import org.jeecg.common.util.SpringContextUtils;
+import org.jeecg.config.mybatis.MybatisPlusSaasConfig;
 import org.jeecg.modules.airag.app.consts.AiAppConsts;
 import org.jeecg.modules.airag.app.vo.ChatConversation;
 import org.jeecg.modules.airag.app.vo.ChatSendParams;
@@ -37,7 +38,9 @@ public class ChatHistoryRecorder {
             var app = conversation.getApp();
             var payload = new ChatHistoryPayload();
             payload.setId(UUID.randomUUID().toString());
-            payload.setTenantId(app.getTenantId() == null ? "" : app.getTenantId());
+            // 租户隔离走全局 SaaS 开关；关闭时应用没有租户，归档统一写空串，避免与查询口径错位。
+            payload.setTenantId(MybatisPlusSaasConfig.OPEN_SYSTEM_TENANT_CONTROL && app.getTenantId() != null
+                    ? app.getTenantId() : "");
             payload.setRequestId(requestId);
             payload.setAppId(app.getId());
             payload.setAppName(app.getName());

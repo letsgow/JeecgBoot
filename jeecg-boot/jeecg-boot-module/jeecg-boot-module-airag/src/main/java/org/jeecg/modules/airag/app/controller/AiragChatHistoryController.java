@@ -13,6 +13,7 @@ import org.jeecg.common.api.vo.Result;
 import org.jeecg.common.constant.CommonConstant;
 import org.jeecg.common.exception.JeecgBoot401Exception;
 import org.jeecg.common.system.vo.LoginUser;
+import org.jeecg.config.mybatis.MybatisPlusSaasConfig;
 import org.jeecg.modules.airag.app.history.ChatHistoryQueryService;
 import org.jeecg.modules.airag.app.history.ChatHistoryQueryService.DailyCount;
 import org.jeecg.modules.airag.app.history.ChatHistoryQueryService.SessionDetail;
@@ -107,10 +108,21 @@ public class AiragChatHistoryController {
         return Result.OK(history.detail(currentTenant(tenantId), appId, conversationId));
     }
 
-    private static String currentTenant(String requestedTenant) {
+    /**
+     * 归档租户取自应用；非 SaaS 模式下应用没有租户，归档一律写空串。
+     * 查询必须与归档同口径，否则登录用户自带的租户会查不到无租户归档。
+     */
+    boolean tenantControlEnabled() {
+        return MybatisPlusSaasConfig.OPEN_SYSTEM_TENANT_CONTROL;
+    }
+
+    private String currentTenant(String requestedTenant) {
         var subject = SecurityUtils.getSubject();
         if (!subject.isAuthenticated() || !(subject.getPrincipal() instanceof LoginUser user)) {
             throw new JeecgBoot401Exception("请先登录");
+        }
+        if (!tenantControlEnabled()) {
+            return "";
         }
         String memberships = user.getRelTenantIds();
         boolean noTenantRequested = requestedTenant == null || requestedTenant.isBlank() || "0".equals(requestedTenant);
