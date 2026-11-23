@@ -100,8 +100,11 @@ class TextbookChatPersistenceTest {
     }
 
     @Test
-    void persistsCanonicalAnswerWithoutReplayingEarlierTurns() throws Exception {
+    void persistsCanonicalAnswerUsingOnlyServerSideHistory() throws Exception {
         startWithModel();
+        when(sessions.context(turn)).thenReturn(List.of(
+                new TextbookAskParams.HistoryMessage("user", "前一轮问题"),
+                new TextbookAskParams.HistoryMessage("assistant", "前一轮回答")));
         when(sessions.finish(eq(turn), eq("最终答案"), anyMap(), isNull())).thenReturn(true);
         String body = ask();
         assertTrue(body.contains("event:session"));
@@ -109,10 +112,12 @@ class TextbookChatPersistenceTest {
         assertTrue(body.contains("\"persist\":\"saved\""));
         @SuppressWarnings("unchecked") ArgumentCaptor<List<ChatMessage>> messages = ArgumentCaptor.forClass(List.class);
         verify(ai).chat(eq("model"), messages.capture(), any(AIChatParams.class));
-        // 多轮记忆由模型服务端维护：客户端伪造的历史和会话库里的历史都不再拼进消息
-        assertEquals(2, messages.getValue().size(), "应用提示词为空时只剩教材约束与本轮问题");
+        assertEquals(4, messages.getValue().size());
+        assertEquals("前一轮问题", ((dev.langchain4j.data.message.UserMessage) messages.getValue().get(1)).singleText());
+        assertEquals("前一轮回答", ((AiMessage) messages.getValue().get(2)).text());
+        assertTrue(((dev.langchain4j.data.message.UserMessage) messages.getValue().get(3)).singleText().contains("继续解释"));
         assertFalse(messages.getValue().toString().contains("伪造历史"));
-        verify(sessions, never()).context(any());
+        verify(sessions, times(1)).context(turn);
         assertTrue(body.contains("最终答案"), "模型不发 token 时终态仍携带最终正文");
         verify(sessions).finish(eq(turn), eq("最终答案"), anyMap(), isNull());
         verify(resources).close();
@@ -176,6 +181,7 @@ class TextbookChatPersistenceTest {
         assertTrue(body.contains("\"replayed\":true"));
         verifyNoInteractions(ai, resolver, classifier);
         verify(sessions, never()).finish(any(), anyString(), anyMap(), any());
+        verify(sessions, never()).context(any());
     }
 
     @Test

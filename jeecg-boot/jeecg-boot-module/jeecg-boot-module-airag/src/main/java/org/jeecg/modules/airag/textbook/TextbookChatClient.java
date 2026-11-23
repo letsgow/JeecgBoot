@@ -3,6 +3,7 @@ package org.jeecg.modules.airag.textbook;
 import com.alibaba.fastjson.JSONObject;
 import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.data.message.ChatMessage;
+import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.SystemMessage;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.model.chat.ChatModel;
@@ -28,6 +29,9 @@ import java.util.Map;
  */
 public final class TextbookChatClient {
 
+    static final int MAX_CONTEXT_TURNS = 4;
+    static final int MAX_CONTEXT_CHARACTERS = 12_000;
+
     private TextbookChatClient() {
     }
 
@@ -37,8 +41,7 @@ public final class TextbookChatClient {
      * <p>提示词两段并存：应用的业务提示词在前，教材防编造约束在后。
      * 这样在页面上调整业务提示词不会破坏「只依据片段作答」等硬约束。</p>
      *
-     * <p>顺序为：应用提示词 → 教材约束 → 本轮问题（含检索片段）。不再回传历史轮次：
-     * 多轮记忆由模型服务端自己维护，服务端再拼一遍会让同一段对话被重复注入。</p>
+     * <p>单次问答顺序为：应用提示词 → 教材约束 → 本轮问题（含检索片段）。</p>
      *
      * @param appPrompt 应用提示词，可为空；为空时只注入教材约束
      */
@@ -60,19 +63,45 @@ public final class TextbookChatClient {
      * <p>顺序为：应用提示词 → 工具模式教材约束 → 本轮问题（含路由提示）。
      * 与固定流程的区别在于最后一条消息只带问题与建议，不带检索片段。</p>
      *
-     * <p>历史轮次同样不回传：多轮记忆交给模型服务端维护（见 {@link #buildMessages}）。</p>
+     * <p>无会话入口不带历史；网页续聊使用带历史参数的重载。</p>
      *
      * @param intent   分类结果，类别作为路由提示；contextDependent 只传递，暂不使用，可为空
      * @param appPrompt 应用提示词，可为空
      */
     public static List<ChatMessage> buildToolMessages(String question, Map<String, Object> intent,
                                                       String appPrompt) {
+        return buildToolMessages(question, intent, appPrompt, List.of());
+    }
+
+    public static List<ChatMessage> buildToolMessages(String question, Map<String, Object> intent,
+                                                      String appPrompt, List<TextbookAskParams.HistoryMessage> history) {
         List<ChatMessage> messages = new ArrayList<>();
         if (isNotBlank(appPrompt)) {
             messages.add(SystemMessage.from(appPrompt));
         }
         messages.add(SystemMessage.from(TextbookPromptBuilder.TOOL_SYSTEM_PROMPT));
+        messages.addAll(contextMessages(history));
         messages.add(UserMessage.from(TextbookPromptBuilder.buildToolUserMessage(question, intent)));
+        return messages;
+    }
+
+    private static List<ChatMessage> contextMessages(List<TextbookAskParams.HistoryMessage> history) {
+        List<ChatMessage> messages = new ArrayList<>();
+        if (history == null) return messages;
+        int characters = 0;
+        for (int index = history.size() - 1; index > 0 && messages.size() < MAX_CONTEXT_TURNS * 2; index--) {
+            TextbookAskParams.HistoryMessage answer = history.get(index);
+            TextbookAskParams.HistoryMessage question = history.get(index - 1);
+            if (question == null || answer == null || !"user".equals(question.role())
+                    || !"assistant".equals(answer.role()) || !isNotBlank(question.content())
+                    || !isNotBlank(answer.content())) continue;
+            long pairCharacters = (long) question.content().length() + answer.content().length();
+            if (characters + pairCharacters > MAX_CONTEXT_CHARACTERS) break;
+            messages.add(0, AiMessage.from(answer.content()));
+            messages.add(0, UserMessage.from(question.content()));
+            characters += (int) pairCharacters;
+            index--;
+        }
         return messages;
     }
 

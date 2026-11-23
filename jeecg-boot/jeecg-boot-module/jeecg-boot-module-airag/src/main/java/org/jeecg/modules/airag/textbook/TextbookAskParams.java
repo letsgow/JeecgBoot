@@ -32,8 +32,7 @@ public class TextbookAskParams {
     /**
      * 会话里的一条历史消息。
      *
-     * <p>问答链路已不再把历史拼进模型消息（多轮记忆由模型服务端维护），
-     * 这个类型现在只被会话服务用来表达历史轮次。</p>
+     * <p>由会话服务读取成功轮次并注入模型请求，不接受客户端提供的历史。</p>
      *
      * @param role    角色：user 或 assistant
      * @param content 消息内容

@@ -1,29 +1,34 @@
 <template>
   <div class="textbook-edit">
     <!-- 顶部：Agent 信息与操作 -->
-    <div class="edit-header">
+    <header class="edit-header">
       <div class="header-left">
-        <a-button type="text" preIcon="ant-design:arrow-left-outlined" @click="handleBack">返回</a-button>
-        <img class="header-img" :src="getImage(formState.icon)" />
+        <a-button type="text" aria-label="返回教材 Agent 列表" title="返回列表" @click="handleBack"><Icon icon="ant-design:arrow-left-outlined" /></a-button>
+        <img class="header-img" :src="getImage(formState.icon)" alt="" />
         <div class="header-text">
-          <div class="header-name">{{ formState.name || '教材Agent' }}</div>
-          <div class="header-descr">{{ formState.descr || '暂无描述' }}</div>
+          <div class="header-id" :title="appId">教材 Agent · ID {{ appId }}</div>
+          <h1 class="header-name" :title="formState.name">{{ formState.name || '教材 Agent' }}</h1>
+          <div v-if="formState.descr" class="header-descr" :title="formState.descr">{{ formState.descr }}</div>
         </div>
       </div>
       <div class="header-right">
-        <span class="header-id">ID：{{ appId }}</span>
-        <a-button type="primary" :loading="saving" @click="handleSave">保存</a-button>
+        <a-button type="primary" :loading="saving" @click="handleSave">保存配置</a-button>
       </div>
+    </header>
+    <div class="panel-switch" role="group" aria-label="工作区视图">
+      <button type="button" :aria-pressed="mobilePanel === 'config'" @click="mobilePanel = 'config'">Agent 配置</button>
+      <button type="button" :aria-pressed="mobilePanel === 'debug'" @click="mobilePanel = 'debug'">问答调试</button>
     </div>
 
     <!-- 左右分栏：左配置 / 右调试 -->
-    <div class="edit-body">
+    <div class="edit-body" :data-panel="mobilePanel">
       <!-- 左：Agent 配置 -->
       <div class="edit-left">
+        <h2 class="panel-title"><Icon icon="ant-design:control-outlined" />Agent 配置</h2>
         <a-form class="antd-modal-form" :model="formState" :rules="validatorRules">
           <a-form-item :labelCol="labelCol" :wrapperCol="wrapperCol" v-bind="validateInfos.modelId">
             <template #label>
-              <div class="item-title">AI模型</div>
+              <div class="item-title">回答模型</div>
             </template>
             <JDictSelectTag
               v-model:value="formState.modelId"
@@ -31,27 +36,21 @@
               dict-code="airag_model where model_type = 'LLM' and activate_flag = 1,name,id"
               style="width: 100%"
             />
-            <div class="item-tip">教材问答将使用该模型生成回答，请确认模型已激活。</div>
+            <div class="item-tip">仅显示已激活的语言模型。</div>
           </a-form-item>
 
           <a-form-item :labelCol="labelCol" :wrapperCol="wrapperCol">
             <template #label>
               <div class="item-title">提示词</div>
             </template>
-            <a-textarea :rows="10" v-model:value="formState.prompt" placeholder="请输入提示词" />
-            <div class="item-tip">
-              这段提示词会与教材防编造约束一起注入（两段并存）：模型只依据检索到的教材片段作答、
-              不把图谱推断当作原文、检索不足时明确说明。因此这里只需描述业务风格与关注点。
-            </div>
+            <a-textarea :rows="5" v-model:value="formState.prompt" aria-label="提示词" placeholder="描述回答风格与关注点，例如：先解释概念，再引用教材中的例子。" />
+            <details class="item-tip"><summary>提示词如何生效？</summary>此处只需描述业务风格与关注点。系统同时要求模型依据检索到的教材作答，不把图谱推断当作原文，依据不足时明确说明。</details>
           </a-form-item>
 
           <a-form-item :labelCol="labelCol" :wrapperCol="wrapperCol">
             <template #label>
               <div class="label-row">
-                <div class="item-title">知识库</div>
-                <span @click="handleAddKnowledgeIdClick" class="knowledge-txt">
-                  <Icon icon="ant-design:plus-outlined" size="13" style="margin-right: 2px"></Icon>添加
-                </span>
+                <div class="item-title">教材知识库</div>
               </div>
             </template>
             <a-row :span="24">
@@ -61,21 +60,17 @@
                     <span class="knowledge-name" :class="{ 'is-deleted': item.isDelete }">
                       {{ item.name }}
                     </span>
-                    <Icon
+                    <a-button type="text" size="small" :aria-label="`移除${item.name}`"
                       @click="handleDeleteKnowledge(item.id)"
-                      icon="ant-design:close-outlined"
-                      size="18"
                       class="knowledge-icon"
-                    ></Icon>
+                    ><Icon icon="ant-design:close-outlined" size="14" /></a-button>
                   </div>
                 </a-card>
               </a-col>
-              <div v-if="!knowledgeDataList || knowledgeDataList.length === 0" class="data-empty-text">
-                添加教材所在的知识库后，教材问答才能检索到章节正文与知识图谱。
-              </div>
             </a-row>
+            <a-button block type="dashed" @click="handleAddKnowledgeIdClick"><Icon icon="ant-design:plus-outlined" /> 添加知识库</a-button>
             <div class="item-tip">
-              教材问答按知识库找到当前生效的教材导入版本，再检索章节、图谱与正文分片。
+              问答会从所选知识库的生效版本中检索章节、图谱和正文。
             </div>
           </a-form-item>
         </a-form>
@@ -118,6 +113,7 @@
     setup() {
       const route = useRoute();
       const router = useRouter();
+      const mobilePanel = ref<'debug' | 'config'>('debug');
       const { createMessage } = useMessage();
 
       // 当前编辑的教材 agent id
@@ -184,7 +180,10 @@
        */
       async function handleSave() {
         try {
-          await validate();
+          await validate().catch((error) => {
+            mobilePanel.value = 'config';
+            throw error;
+          });
           saving.value = true;
           formState.knowledgeIds = knowledgeIds.value;
           formState.type = TEXTBOOK_APP_TYPE;
@@ -280,6 +279,7 @@
       }
 
       return {
+        mobilePanel,
         appId,
         formState,
         validatorRules,
@@ -303,9 +303,11 @@
 
 <style scoped lang="less">
   .textbook-edit {
-    height: calc(100vh - 115px);
-    background: #f7f8fc;
-    padding: 16px 24px 24px;
+    container-type: inline-size;
+    box-sizing: border-box;
+    height: 100%;
+    background: #f4f6f9;
+    padding: clamp(10px, 1.5vw, 24px);
     display: flex;
     flex-direction: column;
     overflow: hidden;
@@ -317,19 +319,20 @@
     justify-content: space-between;
     align-items: center;
     padding-bottom: 12px;
-    border-bottom: 1px solid #f0f0f0;
+    gap: 12px;
 
     .header-left {
       display: flex;
       align-items: center;
-      gap: 8px;
+      gap: 12px;
       min-width: 0;
     }
 
     .header-img {
-      width: 32px;
-      height: 32px;
-      border-radius: 6px;
+      width: 42px;
+      height: 42px;
+      object-fit: cover;
+      border-radius: 10px;
       flex-shrink: 0;
     }
 
@@ -337,14 +340,22 @@
       min-width: 0;
 
       .header-name {
-        font-size: 15px;
+        margin: 2px 0;
+        font-size: clamp(18px, 2vw, 24px);
+        line-height: 1.3;
         font-weight: 600;
         color: #1d2025;
       }
 
-      .header-descr {
+      .header-descr, .header-id {
         font-size: 12px;
-        color: #8f959e;
+        color: #5f6e82;
+      }
+
+      > * {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
       }
     }
 
@@ -354,39 +365,60 @@
       gap: 12px;
       flex-shrink: 0;
 
-      .header-id {
-        font-size: 12px;
-        color: #8f959e;
-      }
     }
   }
 
   .edit-body {
     flex: 1;
     min-height: 0;
-    display: flex;
-    gap: 16px;
-    margin-top: 16px;
+    display: grid;
+    grid-template-columns: minmax(255px, 1fr) minmax(0, 2fr);
+    grid-template-rows: minmax(0, 1fr);
+    overflow: hidden;
+    border: 1px solid #dce2ea;
+    border-radius: 12px;
+    background: #fff;
   }
 
   .edit-left {
-    flex: 1;
     min-width: 0;
     overflow-y: auto;
-    background: #fff;
-    border: 1px solid #f0f0f0;
-    border-radius: 8px;
-    padding: 16px;
+    background: #fafbfd;
+    border-right: 1px solid #dce2ea;
+    padding: clamp(16px, 1.6vw, 26px);
   }
 
   .edit-right {
-    flex: 1;
     min-width: 0;
     overflow-y: auto;
-    background: #fff;
-    border: 1px solid #f0f0f0;
-    border-radius: 8px;
-    padding: 16px;
+    padding: clamp(16px, 1.6vw, 26px);
+  }
+
+  .panel-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0 0 22px;
+    font-size: 17px;
+    font-weight: 600;
+  }
+
+  .panel-switch { display: none; }
+
+  @container (max-width: 780px) {
+    .edit-body { grid-template-columns: minmax(0, 1fr); }
+    .edit-left { border-right: none; }
+    [data-panel='config'] .edit-right, [data-panel='debug'] .edit-left { display: none; }
+    .panel-switch {
+      display: flex;
+      align-self: flex-start;
+      padding: 3px;
+      margin-bottom: 10px;
+      background: #e6ebf2;
+      border-radius: 8px;
+      button { border: 0; padding: 5px 16px; background: transparent; border-radius: 6px; cursor: pointer; }
+      [aria-pressed='true'] { color: #2159a6; background: white; font-weight: 600; }
+    }
   }
 
   .item-title {
@@ -397,9 +429,10 @@
 
   .item-tip {
     font-size: 12px;
-    color: #8f959e;
+    color: #647286;
     line-height: 1.6;
     margin-top: 6px;
+    summary { cursor: pointer; }
   }
 
   .label-row {
@@ -407,13 +440,6 @@
     justify-content: space-between;
     align-items: center;
     width: 100%;
-  }
-
-  .knowledge-txt {
-    color: #3370ff;
-    cursor: pointer;
-    font-size: 13px;
-    font-weight: 400;
   }
 
   .knowledge-card {
@@ -451,9 +477,4 @@
     }
   }
 
-  .data-empty-text {
-    font-size: 12px;
-    color: #8f959e;
-    line-height: 1.6;
-  }
 </style>
