@@ -2,34 +2,45 @@
   <div class="debug-panel">
     <!-- 会话身份：业务用户ID + 会话ID + 恢复 / 新建入口 -->
     <div class="session-bar">
-      <div class="session-row">
+      <div class="debug-heading">
+        <h2>问答调试</h2>
+        <a-button v-if="activeSession" size="small" type="text" :aria-expanded="sessionSettingsOpen" @click="sessionSettingsOpen = !sessionSettingsOpen">
+          {{ sessionSettingsOpen ? '收起会话设置' : '会话设置' }}
+        </a-button>
+        <a-button size="small" :disabled="!canLoadSessionList" :aria-expanded="sessionListVisible" @click="toggleSessionList">
+          历史会话<span v-if="sessionTotal > 0">（{{ sessionTotal }}）</span>
+        </a-button>
+      </div>
+      <div v-show="!activeSession || sessionSettingsOpen" class="session-setup">
+      <div class="session-fields">
+        <label><span>业务用户 ID</span>
         <a-input
           v-model:value="userId"
           class="user-input"
-          size="small"
-          placeholder="业务用户ID（必填）"
+          placeholder="输入业务用户 ID"
           aria-label="业务用户ID"
           :disabled="identityLocked"
           @blur="handleUserIdChange"
           @press-enter="handleUserIdChange"
         />
+        </label>
+        <label><span>会话 ID <small>选填</small></span>
         <a-tooltip title="留空由服务端生成；填自定义 ID 就用它。点「新建会话」时若这里仍是当前会话 ID，会自动改用服务端新生成的 ID。">
           <a-input
             v-model:value="sessionIdInput"
             class="session-input"
-            size="small"
-            placeholder="会话ID（留空=服务端生成）"
+            placeholder="留空则自动生成"
             aria-label="会话ID"
             :disabled="identityLocked"
             @blur="handleSessionIdChange"
             @press-enter="handleSessionIdChange"
           />
         </a-tooltip>
-        <a-button size="small" :disabled="!canOpenSession" :loading="sessionBusy" @click="handleOpenSession()">恢复会话</a-button>
-        <a-button size="small" type="primary" :disabled="!canCreateSession" :loading="sessionBusy" @click="handleCreateSession">新建会话</a-button>
-        <a-button size="small" :disabled="!canLoadSessionList" @click="toggleSessionList">
-          历史会话<span v-if="sessionTotal > 0">（{{ sessionTotal }}）</span>
-        </a-button>
+        </label>
+      </div>
+      <div class="session-row">
+        <a-button type="primary" :disabled="!canCreateSession" :loading="sessionBusy" @click="handleCreateSession">新建会话</a-button>
+        <a-button :disabled="!canOpenSession" :loading="sessionBusy" @click="handleOpenSession()">恢复会话</a-button>
       </div>
 
       <div v-if="activeSession" class="session-info">
@@ -43,7 +54,11 @@
         <span>已加载 {{ turns.length }} / {{ historyTotal }}</span>
         <a-button size="small" type="link" :loading="historyLoading" :disabled="!canRefreshHistory" @click="handleRefreshHistory">刷新最新</a-button>
       </div>
-      <div v-else class="session-info empty">未打开会话：填写业务用户ID 后恢复已有会话，或新建会话（ID 可自定义）。</div>
+      </div>
+      <div v-if="activeSession && !sessionSettingsOpen" class="session-summary">
+        <strong>{{ activeSession.title || '当前会话' }}</strong> · {{ activeSession.turnCount }} 轮
+        <a-button size="small" type="link" :loading="historyLoading" :disabled="!canRefreshHistory" @click="handleRefreshHistory">刷新最新</a-button>
+      </div>
 
       <!-- 知识库 / 教材Agent 变更后不静默改旧会话，只提示显式新建 -->
       <a-alert v-if="sessionWarning" class="session-warning" type="warning" :message="sessionWarning" show-icon>
@@ -112,7 +127,15 @@
       <div v-if="historyHasMore" class="load-earlier">
         <a-button size="small" type="link" :loading="earlierLoading" :disabled="!canLoadEarlier" @click="loadEarlierTurns">加载更早消息</a-button>
       </div>
-      <a-empty v-if="turns.length === 0" :description="emptyDescription" />
+      <div v-if="turns.length === 0" class="conversation-empty">
+        <svg aria-hidden="true" width="52" height="52" viewBox="0 0 52 52" fill="none">
+          <rect x="1" y="1" width="50" height="50" rx="14" fill="#eff5ff" />
+          <path d="M10 14c6-1 11 0 16 4 5-4 10-5 16-4v23c-6-1-11 0-16 3-5-3-10-4-16-3V14Z" fill="white" stroke="#42659a" stroke-width="1.8" stroke-linejoin="round" />
+          <path d="M26 18v21m-11-18 6 2m-6 4 6 2m10-6 6-2m-6 8 6-2" stroke="#7498c8" stroke-width="1.8" stroke-linecap="round" />
+        </svg>
+        <h3>{{ activeSession ? '向教材提问' : '开始教材问答' }}</h3>
+        <p>{{ emptyDescription }}</p>
+      </div>
 
       <div v-for="turn in turns" :key="turn.rowKey" class="debug-turn">
         <div class="turn-head">
@@ -136,7 +159,7 @@
         </div>
 
         <!-- 意图分类：仅作路由提示，原始对象展示 -->
-        <div v-if="turn.intent" class="turn-meta">
+        <details v-if="turn.intent" class="turn-meta"><summary>意图分类</summary>
           <a-descriptions size="small" :column="2" bordered>
             <a-descriptions-item label="意图">
               <a-tag :color="intentColor(turn.intent)">{{ intentText(turn.intent) }}</a-tag>
@@ -150,14 +173,14 @@
               {{ turn.intent?.status === 'failed' ? '分类失败，本轮不附加路由提示，继续回答' : '仅作路由提示，实际检索由模型自行决定' }}
             </a-descriptions-item>
           </a-descriptions>
-        </div>
+        </details>
 
         <!-- 工具调用轨迹 -->
         <div v-if="turn.tools.length > 0" class="turn-tools">
-          <div class="tools-title">
+          <details><summary class="tools-title">
             作业过程（{{ turn.tools.length }} 步）
             <span class="tools-tip">模型自主选择的检索步骤</span>
-          </div>
+          </summary>
           <div v-for="(tool, tIndex) in turn.tools" :key="`${turn.rowKey}-tool-${tIndex}`" class="tool-block">
             <div class="tool-item">
               <span class="tool-step-number">步骤 {{ tIndex + 1 }}</span>
@@ -253,6 +276,7 @@
               </a-collapse>
             </div>
           </div>
+          </details>
         </div>
 
         <!-- 回答：失败时错误与已生成的部分正文同时展示 -->
@@ -369,7 +393,7 @@
         <span v-if="!selectedKnowledgeId" class="warn">（请选择教材知识库后再调试）</span>
         <span v-else-if="selectedKnowledgeNotTextbook" class="warn">（该知识库不是教材知识库类型）</span>
       </div>
-      <div class="input-tip-sub"> 仅作用于本页调试，不会修改左侧已保存的配置；切换知识库或教材Agent 不会改动已有会话，请显式新建会话后再提问。 </div>
+      <div class="input-tip-sub">仅用于本次调试，不修改 Agent 配置。切换知识库或 Agent 后，请新建会话。</div>
       <div class="input-row">
         <a-textarea
           v-model:value="draft"
@@ -488,6 +512,8 @@
   /** 会话 ID 输入：留空由服务端生成，也可自定义 */
   const sessionIdInput = ref('');
   const activeSession = ref<TextbookSessionView | null>(null);
+  const sessionSettingsOpen = ref(false);
+  watch(() => activeSession.value?.sessionId, () => { sessionSettingsOpen.value = false; });
   /** 会话级异步操作（恢复 / 新建 / 删除当前会话）进行中 */
   const sessionBusy = ref(false);
   /** 面板级错误（恢复 / 新建 / 列表 / 删除失败） */
@@ -1404,7 +1430,7 @@
     let sawSseEvent = false;
     let lines: string[] = [];
     const dispatch = () => {
-      if (lines.some((line) => line === 'data' || line.startsWith('data:'))) {
+      if (!turn.doneReceived && lines.some((line) => line === 'data' || line.startsWith('data:'))) {
         sawSseEvent = true;
         handleEvent(lines.join('\n'), turn);
       }
@@ -1439,6 +1465,10 @@
         }
         if (done) break;
         consume(decoder.decode(value, { stream: true }));
+        if (turn.doneReceived) {
+          cancelReader(reader);
+          return;
+        }
         await scrollToBottom(false);
       }
       consume(decoder.decode(), true);
@@ -1877,6 +1907,46 @@
     min-height: 0;
   }
 
+  .debug-heading {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    h2 { margin: 0 auto 0 0; font-size: 18px; font-weight: 600; }
+  }
+
+  .session-setup {
+    margin-top: 14px;
+    padding: 12px 14px;
+    background: #f5f7fb;
+    border-radius: 8px;
+  }
+
+  .session-fields {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+    gap: 8px 14px;
+    margin-bottom: 10px;
+    label { min-width: 0; }
+    label > span:first-child { display: block; margin-bottom: 4px; font-size: 12px; color: #526277; }
+    small { color: #647286; }
+  }
+
+  .session-summary { margin-top: 6px; font-size: 12px; color: #526277; overflow-wrap: anywhere; }
+  .conversation-empty {
+    min-height: 100%;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    padding: 18px;
+    text-align: center;
+    h3 { margin: 12px 0 5px; font-size: 18px; font-weight: 600; }
+    p { margin: 0; max-width: 32em; color: #647286; line-height: 1.7; }
+  }
+  summary { cursor: pointer; color: #526277; font-size: 12px; }
+  details[open] > summary { margin-bottom: 8px; }
+
   .session-bar {
     flex-shrink: 0;
     padding-bottom: 10px;
@@ -1890,13 +1960,6 @@
     flex-wrap: wrap;
   }
 
-  .user-input {
-    width: 160px;
-  }
-
-  .session-input {
-    width: 200px;
-  }
 
   .session-info {
     display: flex;
@@ -2050,7 +2113,7 @@
 
   .debug-messages {
     flex: 1;
-    min-height: 0;
+    min-height: 135px;
     overflow-y: auto;
     padding-right: 4px;
     padding-top: 10px;
@@ -2121,8 +2184,8 @@
 
   .turn-answer {
     .answer-bubble {
-      background: #fafbfc;
-      border: 1px solid #f0f0f0;
+      background: white;
+      border-left: 2px solid #c4d7ee;
       color: #1d2025;
       min-height: 40px;
       margin-bottom: 8px;
@@ -2132,7 +2195,7 @@
 
     // MarkdownViewer 内部用 vditor-reset 排版，这里对齐问题气泡的字号与行高
     :deep(.markdown-viewer) {
-      font-size: 13px;
+      font-size: 14px;
       line-height: 1.8;
     }
   }
@@ -2374,11 +2437,12 @@
 
   .knowledge-select {
     width: 240px;
+    max-width: 100%;
   }
 
   .input-tip-sub {
     font-size: 12px;
-    color: #b0b4bb;
+    color: #647286;
     margin-bottom: 8px;
   }
 

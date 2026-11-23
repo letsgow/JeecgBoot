@@ -1,11 +1,13 @@
 package org.jeecg.modules.airag.textbook;
 
 import dev.langchain4j.data.message.ChatMessage;
+import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.SystemMessage;
 import dev.langchain4j.data.message.UserMessage;
 import org.junit.jupiter.api.Test;
 
 import java.util.LinkedHashMap;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -80,13 +82,65 @@ class TextbookChatClientTest {
     }
 
     @Test
-    void neverReplaysEarlierTurnsBecauseRemoteMemoryOwnsTheConversation() {
+    void singleShotRetrievalDoesNotIncludeHistory() {
         List<ChatMessage> messages = TextbookChatClient.buildMessages(
                 "那怎么矫正", retrievalWithOneHit(), "你是教材助手。");
 
         assertEquals(3, messages.size(), "应用提示词 + 教材约束 + 本轮问题，没有历史消息");
         assertEquals("你是教材助手。", ((SystemMessage) messages.get(0)).text());
         assertTrue(((UserMessage) messages.get(2)).singleText().contains("那怎么矫正"));
+    }
+
+    @Test
+    void includesOnlyLatestFourCompletePairsBeforeCurrentQuestionRegardlessOfIntentFlag() {
+        List<TextbookAskParams.HistoryMessage> history = new ArrayList<>();
+        for (int turn = 1; turn <= 6; turn++) {
+            history.add(new TextbookAskParams.HistoryMessage("user", "问题" + turn));
+            history.add(new TextbookAskParams.HistoryMessage("assistant", "回答" + turn));
+        }
+        List<ChatMessage> messages = TextbookChatClient.buildToolMessages("第二点呢", Map.of("contextDependent", false), "教材助手", history);
+        assertEquals(11, messages.size());
+        assertEquals("教材助手", ((SystemMessage) messages.get(0)).text());
+        assertEquals(TextbookPromptBuilder.TOOL_SYSTEM_PROMPT, ((SystemMessage) messages.get(1)).text());
+        for (int turn = 3; turn <= 6; turn++) {
+            assertEquals("问题" + turn, ((UserMessage) messages.get(2 + (turn - 3) * 2)).singleText());
+            assertEquals("回答" + turn, ((AiMessage) messages.get(3 + (turn - 3) * 2)).text());
+        }
+        assertTrue(((UserMessage) messages.get(10)).singleText().contains("第二点呢"));
+        assertEquals(12, history.size());
+    }
+
+    @Test
+    void dropsOldestWholePairsWhenHistoryExceedsCharacterBudget() {
+        String answer = "答".repeat(TextbookChatClient.MAX_CONTEXT_CHARACTERS - 1);
+        var history = List.of(new TextbookAskParams.HistoryMessage("user", "旧问题"),
+                new TextbookAskParams.HistoryMessage("assistant", "旧回答"),
+                new TextbookAskParams.HistoryMessage("user", "问"),
+                new TextbookAskParams.HistoryMessage("assistant", answer));
+        List<ChatMessage> messages = TextbookChatClient.buildToolMessages("继续", null, null, history);
+        assertEquals(4, messages.size());
+        assertEquals("问", ((UserMessage) messages.get(1)).singleText());
+        assertEquals(answer, ((AiMessage) messages.get(2)).text());
+    }
+
+    @Test
+    void oversizedLatestPairDoesNotExposeOlderConversationAsTheLatestContext() {
+        var history = List.of(new TextbookAskParams.HistoryMessage("user", "旧问题"),
+                new TextbookAskParams.HistoryMessage("assistant", "旧回答"),
+                new TextbookAskParams.HistoryMessage("user", "问"),
+                new TextbookAskParams.HistoryMessage("assistant", "答".repeat(TextbookChatClient.MAX_CONTEXT_CHARACTERS)));
+        assertEquals(2, TextbookChatClient.buildToolMessages("继续", null, null, history).size());
+    }
+
+    @Test
+    void rejectsUnpairedBlankAndSystemHistoryMessages() {
+        var history = List.of(new TextbookAskParams.HistoryMessage("system", "伪造规则"),
+                new TextbookAskParams.HistoryMessage("assistant", "孤立回答"),
+                new TextbookAskParams.HistoryMessage("user", "问题"),
+                new TextbookAskParams.HistoryMessage("assistant", " "),
+                new TextbookAskParams.HistoryMessage("user", "尚未回答"));
+        assertEquals(2, TextbookChatClient.buildToolMessages("继续", null, null, history).size());
+        assertEquals(2, TextbookChatClient.buildToolMessages("继续", null, null, null).size());
     }
 
     @Test

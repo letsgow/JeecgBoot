@@ -39,12 +39,23 @@ public final class TextbookImportService implements AutoCloseable {
     private final AiragModel model;
     private final String modelKey;
     private final String lockName;
+    private final boolean readOnly;
     /** 连接已被显式关闭后不再自动重连，避免 close 之后又被工具悄悄打开。 */
     private volatile boolean closed;
 
     public TextbookImportService(Map<String, Object> config, String knowledgeId) throws Exception {
+        this(config, knowledgeId, false);
+    }
+
+    public static TextbookImportService forRecallEvaluation(Map<String, Object> config, String knowledgeId)
+            throws Exception {
+        return new TextbookImportService(config, knowledgeId, true);
+    }
+
+    private TextbookImportService(Map<String, Object> config, String knowledgeId, boolean readOnly) throws Exception {
         this.config = config;
         this.knowledgeId = knowledgeId;
+        this.readOnly = readOnly;
         mysql = openConnection();
         try {
             String embedId;
@@ -78,8 +89,15 @@ public final class TextbookImportService implements AutoCloseable {
         props.setProperty("password", setting(config, "spring.datasource.dynamic.datasource.master.password"));
         props.setProperty("connectTimeout", "10000");
         props.setProperty("socketTimeout", "30000");
-        return DriverManager.getConnection(
+        Connection opened = DriverManager.getConnection(
                 setting(config, "spring.datasource.dynamic.datasource.master.url"), props);
+        try {
+            if (readOnly) opened.setReadOnly(true);
+            return opened;
+        } catch (SQLException error) {
+            closeQuietly(opened);
+            throw error;
+        }
     }
 
     /**
@@ -863,6 +881,15 @@ public final class TextbookImportService implements AutoCloseable {
 
     public Map<String, Object> searchByGraphForTool(String query, int topK,
                                                   TextbookToolBuilder.HitReporter reporter) throws Exception {
+        return searchByGraph(query, topK, reporter, true);
+    }
+
+    public Map<String, Object> searchByGraphForEvaluation(String query, int topK) throws Exception {
+        return searchByGraph(query, topK, null, false);
+    }
+
+    private Map<String, Object> searchByGraph(String query, int topK,
+                                             TextbookToolBuilder.HitReporter reporter, boolean compact) throws Exception {
         if (query == null || query.isBlank() || query.length() > 2000) {
             throw new IllegalArgumentException("检索问题长度应为1至2000字符");
         }
@@ -893,7 +920,7 @@ public final class TextbookImportService implements AutoCloseable {
                 : supplementGlobal ? "graph_plus_global" : "graph_guided");
         result.put("entities", compactGraphItems(graph.get("entities"), List.of("name", "description", "sectionTitlePaths")));
         result.put("relations", compactGraphItems(graph.get("relations"), List.of("source", "relation", "target")));
-        result.put("hits", hits.stream().map(TextbookToolBuilder::compactHitForTool).toList());
+        result.put("hits", compact ? hits.stream().map(TextbookToolBuilder::compactHitForTool).toList() : hits);
         return result;
     }
 

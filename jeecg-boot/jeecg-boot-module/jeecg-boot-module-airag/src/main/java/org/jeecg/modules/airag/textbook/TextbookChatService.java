@@ -134,7 +134,6 @@ public class TextbookChatService {
             TextbookImportService service = openImportService(params.getKnowledgeId());
             if (!stream.attach(service)) return;
             // 1. 仅以本轮问题做语义分类；上下文依赖标记随 intent 传递，暂不用于控制任何行为。
-            // 多轮记忆交给模型服务端的会话记忆，这里不再回传历史消息，避免同一段对话被注入两次。
             Map<String, Object> intent = intentClassifier.classify(agent.modelId(), params.getQuestion());
             if (!stream.active()) return;
             stream.intent(intent);
@@ -152,7 +151,7 @@ public class TextbookChatService {
                         return result;
                     }));
             List<ChatMessage> messages = TextbookChatClient.buildToolMessages(
-                    params.getQuestion(), intent, agent.prompt());
+                    params.getQuestion(), intent, agent.prompt(), sessionService.context(stream.turn));
             if (trace != null) {
                 trace.begin(stream.turn.session().sessionId(), stream.turn.turnId(), stream.turn.turnIndex(),
                         agent.modelId(), params.getQuestion(), JSON.toJSONString(intent));

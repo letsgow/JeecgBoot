@@ -433,6 +433,61 @@ test('API forwards optional textbook and import scopes and unwraps chunk detail'
   assert.ok(!('textbookId' in calls[5].args[1].data));
 });
 
+test('a completed answer unlocks clear and send even when the SSE connection stays open', async () => {
+  let reads = 0;
+  let cancelled = false;
+  let resolvePendingRead;
+  const reader = {
+    read() {
+      reads++;
+      if (reads === 1) {
+        return Promise.resolve({
+          done: false,
+          value: new TextEncoder().encode(
+            'event:message\ndata:部分回答\n\nevent:done\ndata:{"status":"ok","answer":"完整回答","persist":"saved","citations":[]}\n\nevent:message\ndata:迟到片段\n\n'
+          ),
+        });
+      }
+      return new Promise((resolve) => { resolvePendingRead = resolve; });
+    },
+    cancel() {
+      cancelled = true;
+      resolvePendingRead?.({ done: true });
+      return Promise.resolve();
+    },
+    releaseLock() {},
+  };
+  const view = component(
+    'AiTextbookDebugPanel.vue',
+    { textbookChat: async () => ({ getReader: () => reader }) },
+    { appId: 'app-1', knowledgeId: 'know-1' },
+    { TextDecoder }
+  );
+  view.state.userId.value = 'user-1';
+  view.state.activeSession.value = { sessionId: 'session-1', userId: 'user-1', appId: 'app-1', knowledgeId: 'know-1' };
+  view.state.draft.value = '问题';
+  const sending = view.state.handleAsk();
+  try {
+    assert.equal(view.state.draft.value, '');
+    view.state.handleClearView();
+    assert.equal(view.state.turns.value.length, 1, 'generating answers must remain visible');
+    await new Promise(setImmediate);
+    assert.equal(view.state.streaming.value, false, 'done must release the UI without waiting for HTTP EOF');
+    assert.equal(reads, 1);
+    assert.equal(cancelled, true);
+    assert.equal(view.state.turns.value[0].answer, '完整回答');
+    assert.equal(view.state.turns.value[0].persisted, 'saved');
+    view.state.handleClearView();
+    assert.equal(view.state.turns.value.length, 0);
+    assert.equal(view.state.activeSession.value.sessionId, 'session-1');
+    view.state.draft.value = '下一问';
+    assert.equal(view.state.canAsk.value, true);
+  } finally {
+    await reader.cancel();
+    await sending;
+  }
+});
+
 test('debug hits retain version and lesson record IDs and load details in the bound knowledge scope', async () => {
   const calls = [];
   const view = component(

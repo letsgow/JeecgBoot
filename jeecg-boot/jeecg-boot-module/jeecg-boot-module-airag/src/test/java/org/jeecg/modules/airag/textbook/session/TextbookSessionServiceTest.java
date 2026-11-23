@@ -260,6 +260,21 @@ class TextbookSessionServiceTest {
     // ------------------------------------------------------------------ 上下文口径
 
     @Test
+    void restoredSessionKeepsItsContextWhileNewSessionStartsEmpty() {
+        service.open(SESSION_ID, USER_ID, APP_ID, KNOWLEDGE_ID);
+        completeTurn("r-1", "原会话问题", "原会话回答");
+        service.open("separate-session", USER_ID, APP_ID, KNOWLEDGE_ID);
+        StartedTurn separate = service.begin("separate-session", USER_ID, APP_ID, KNOWLEDGE_ID, "r-1", "新会话问题");
+        assertTrue(service.context(separate).isEmpty());
+        service.finish(separate, "新会话回答", Map.of(), null);
+        service.open(SESSION_ID, USER_ID, APP_ID, KNOWLEDGE_ID);
+        StartedTurn resumed = beginTurn("r-2", "继续");
+        assertEquals(List.of("原会话问题", "原会话回答"), contents(service.context(resumed)));
+        StartedTurn separateNext = service.begin("separate-session", USER_ID, APP_ID, KNOWLEDGE_ID, "r-2", "继续");
+        assertEquals(List.of("新会话问题", "新会话回答"), contents(service.context(separateNext)));
+    }
+
+    @Test
     void contextKeepsLatestFiveCompletedTurnsSkippingFailedAndCurrentTurn() {
         service.open(SESSION_ID, USER_ID, APP_ID, KNOWLEDGE_ID);
         completeTurn("r-1", "q1", "a1");
