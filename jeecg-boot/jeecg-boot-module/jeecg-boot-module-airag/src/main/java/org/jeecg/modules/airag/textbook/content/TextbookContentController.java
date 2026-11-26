@@ -1,0 +1,704 @@
+package org.jeecg.modules.airag.textbook.content;
+
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import lombok.extern.slf4j.Slf4j;
+import org.jeecg.common.api.vo.Result;
+import org.jeecg.config.shiro.IgnoreAuth;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.web.bind.annotation.*;
+
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.Timestamp;
+import java.util.*;
+import java.util.regex.Pattern;
+
+/**
+ * 教材五类衍生内容统一管理与查看/编辑接口。
+ *
+ * <p>覆盖：思政（ideology）、知识点（kp）、知识卡片（card）、播客台词（podcast）、单元图谱（unitGraph），
+ * 以及教材目录与播客元数据（textbook_books）。</p>
+ */
+@Slf4j
+@RestController
+@RequestMapping("/airag/textbook/content")
+public class TextbookContentController {
+
+    private static final Set<String> ALLOWED_TYPES = Set.of("kp", "ideology", "card", "unitGraph", "podcast");
+    private static final Set<String> JSON_TYPES = Set.of("card", "unitGraph", "podcast");
+    private static final Pattern BOOK_ID_RE = Pattern.compile("^[A-Za-z0-9_-]{1,64}$");
+    private static final Pattern DOC_ID_RE = Pattern.compile("^[A-Za-z0-9_.-]{1,80}$");
+    private static final int MAX_BATCH_FILES = 2000;
+
+    private final ObjectMapper mapper = new ObjectMapper();
+
+    @Autowired
+    private TextbookPgClient pg;
+
+    @IgnoreAuth
+    @GetMapping("/health")
+    public Result<Map<String, Object>> health() {
+        return Result.OK(pg.health());
+    }
+
+    /** 获取全部教材及每本书各类型内容统计 */
+    @GetMapping("/books")
+    public Result<List<Map<String, Object>>> books() {
+        try {
+            List<Map<String, Object>> list = pg.withConnection(conn -> {
+                Map<String, Map<String, Long>> counts = new LinkedHashMap<>();
+                try (PreparedStatement ps = conn.prepareStatement(
+                        "SELECT book_id, type, COUNT(*) AS cnt FROM public.content_documents "
+                                + "WHERE deleted_at IS NULL GROUP BY book_id, type");
+                     ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        counts.computeIfAbsent(rs.getString("book_id"), k -> new LinkedHashMap<>())
+                                .put(rs.getString("type"), rs.getLong("cnt"));
+                    }
+                }
+                Map<String, Long> graphCounts = new LinkedHashMap<>();
+                try (PreparedStatement ps = conn.prepareStatement(
+                        "SELECT book_id, COUNT(*) AS cnt FROM public.graph_entities "
+                                + "WHERE deleted_at IS NULL GROUP BY book_id");
+                     ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        graphCounts.put(rs.getString("book_id"), rs.getLong("cnt"));
+                    }
+                }
+
+                List<Map<String, Object>> books = new ArrayList<>();
+                try (PreparedStatement ps = conn.prepareStatement(
+                        "SELECT book_id, title, subtitle, description, cover, author, category, enabled, updated_at "
+                                + "FROM public.textbook_books ORDER BY book_id");
+                     ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        String bookId = rs.getString("book_id");
+                        Map<String, Object> item = new LinkedHashMap<>();
+                        item.put("id", bookId);
+                        item.put("bookId", bookId);
+                        item.put("title", rs.getString("title"));
+                        item.put("subtitle", rs.getString("subtitle"));
+                        item.put("description", rs.getString("description"));
+                        item.put("cover", rs.getString("cover"));
+                        item.put("author", rs.getString("author"));
+                        item.put("category", rs.getString("category"));
+                        item.put("enabled", rs.getBoolean("enabled"));
+                        item.put("updatedAt", formatTs(rs.getTimestamp("updated_at")));
+                        Map<String, Long> typeCounts = new LinkedHashMap<>();
+                        Map<String, Long> raw = counts.getOrDefault(bookId, Collections.emptyMap());
+                        for (String t : List.of("kp", "ideology", "card", "podcast", "unitGraph")) {
+                            typeCounts.put(t, raw.getOrDefault(t, 0L));
+                        }
+                        typeCounts.put("graph", graphCounts.getOrDefault(bookId, 0L) > 0 ? 1L : 0L);
+                        item.put("counts", typeCounts);
+                        item.put("graphEntityCount", graphCounts.getOrDefault(bookId, 0L));
+                        books.add(item);
+                    }
+                }
+                return books;
+            });
+            return Result.OK(list);
+        } catch (Exception e) {
+            log.error("查询教材列表失败", e);
+            return Result.error("查询教材列表失败：" + e.getMessage());
+        }
+    }
+
+    /** 获取单本教材的目录与播客元数据 */
+    @GetMapping("/book")
+    public Result<Map<String, Object>> book(@RequestParam("bookId") String bookId) {
+        if (!BOOK_ID_RE.matcher(bookId).matches()) {
+            return Result.error("非法的教材 ID");
+        }
+        try {
+            Map<String, Object> detail = pg.withConnection(conn -> {
+                try (PreparedStatement ps = conn.prepareStatement(
+                        "SELECT book_id, title, subtitle, description, cover, author, category, "
+                                + "meta_json::text, catalog_json::text, podcasts_json::text, enabled, updated_at "
+                                + "FROM public.textbook_books WHERE book_id = ?")) {
+                    ps.setString(1, bookId);
+                    try (ResultSet rs = ps.executeQuery()) {
+                        if (!rs.next()) return null;
+                        Map<String, Object> out = new LinkedHashMap<>();
+                        out.put("id", rs.getString("book_id"));
+                        out.put("bookId", rs.getString("book_id"));
+                        out.put("title", rs.getString("title"));
+                        out.put("subtitle", rs.getString("subtitle"));
+                        out.put("description", rs.getString("description"));
+                        out.put("cover", rs.getString("cover"));
+                        out.put("author", rs.getString("author"));
+                        out.put("category", rs.getString("category"));
+                        out.put("enabled", rs.getBoolean("enabled"));
+                        out.put("meta", parseJson(rs.getString("meta_json"), Map.class));
+                        out.put("catalog", parseJson(rs.getString("catalog_json"), Object.class));
+                        out.put("podcasts", parseJson(rs.getString("podcasts_json"), Object.class));
+                        out.put("updatedAt", formatTs(rs.getTimestamp("updated_at")));
+                        return out;
+                    }
+                }
+            });
+            if (detail == null) return Result.error("未找到教材：" + bookId);
+            return Result.OK(detail);
+        } catch (Exception e) {
+            log.error("查询教材详情失败", e);
+            return Result.error("查询教材详情失败：" + e.getMessage());
+        }
+    }
+
+    /** 管理员新增或更新教材元数据（含可选 catalog / podcasts JSON） */
+    @PutMapping("/book")
+    public Result<Map<String, Object>> saveBook(@RequestBody Map<String, Object> body) {
+        TextbookPgClient.Actor actor = pg.currentActor();
+        if (!actor.admin()) return Result.error(403, "仅管理员可维护教材信息");
+        String bookId = str(body.get("bookId"));
+        if (!BOOK_ID_RE.matcher(bookId).matches()) return Result.error("非法的教材 ID");
+        String title = str(body.get("title"));
+        if (title.isEmpty()) return Result.error("教材标题不能为空");
+        String subtitle = str(body.get("subtitle"));
+        String description = str(body.get("description"));
+        String cover = str(body.get("cover"));
+        String author = str(body.get("author"));
+        String category = str(body.get("category"));
+        boolean enabled = body.get("enabled") == null || Boolean.TRUE.equals(body.get("enabled"));
+
+        try {
+            String catalogJson = normalizeOptionalJson(body.get("catalog"), "[]");
+            String podcastsJson = normalizeOptionalJson(body.get("podcasts"), "[]");
+            String metaJson = mapper.writeValueAsString(Map.of(
+                    "id", bookId, "title", title, "subtitle", subtitle,
+                    "description", description, "cover", cover, "author", author,
+                    "category", category, "enabled", enabled));
+            pg.inTransaction(conn -> {
+                try (PreparedStatement ps = conn.prepareStatement(
+                        "INSERT INTO public.textbook_books (book_id, title, subtitle, description, cover, author, category, meta_json, catalog_json, podcasts_json, enabled, updated_by, updated_at) "
+                                + "VALUES (?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?, ?, now()) "
+                                + "ON CONFLICT (book_id) DO UPDATE SET "
+                                + "title = EXCLUDED.title, subtitle = EXCLUDED.subtitle, description = EXCLUDED.description, "
+                                + "cover = CASE WHEN EXCLUDED.cover <> '' THEN EXCLUDED.cover ELSE public.textbook_books.cover END, "
+                                + "author = EXCLUDED.author, category = EXCLUDED.category, meta_json = EXCLUDED.meta_json, "
+                                + "catalog_json = CASE WHEN ? THEN EXCLUDED.catalog_json ELSE public.textbook_books.catalog_json END, "
+                                + "podcasts_json = CASE WHEN ? THEN EXCLUDED.podcasts_json ELSE public.textbook_books.podcasts_json END, "
+                                + "enabled = EXCLUDED.enabled, updated_by = EXCLUDED.updated_by, updated_at = now()")) {
+                    ps.setString(1, bookId);
+                    ps.setString(2, title);
+                    ps.setString(3, subtitle);
+                    ps.setString(4, description);
+                    ps.setString(5, cover);
+                    ps.setString(6, author);
+                    ps.setString(7, category);
+                    ps.setString(8, metaJson);
+                    ps.setString(9, catalogJson);
+                    ps.setString(10, podcastsJson);
+                    ps.setBoolean(11, enabled);
+                    ps.setString(12, actor.id());
+                    ps.setBoolean(13, body.get("catalog") != null);
+                    ps.setBoolean(14, body.get("podcasts") != null);
+                    ps.executeUpdate();
+                }
+                return null;
+            });
+            return Result.OK("教材信息已保存", Map.of("bookId", bookId, "title", title));
+        } catch (IllegalArgumentException e) {
+            return Result.error(e.getMessage());
+        } catch (Exception e) {
+            log.error("保存教材元数据失败", e);
+            return Result.error("保存教材失败：" + e.getMessage());
+        }
+    }
+
+    private String normalizeOptionalJson(Object raw, String fallback) throws Exception {
+        if (raw == null) return fallback;
+        if (raw instanceof String s) {
+            if (s.isBlank()) return fallback;
+            Object parsed = mapper.readValue(s, Object.class);
+            return mapper.writeValueAsString(parsed);
+        }
+        return mapper.writeValueAsString(raw);
+    }
+
+    /** 获取某本书各类型已存在的文档 ID 列表 */
+    @GetMapping("/manifest")
+    public Result<Map<String, List<String>>> manifest(@RequestParam("bookId") String bookId) {
+        if (!BOOK_ID_RE.matcher(bookId).matches()) return Result.error("非法的教材 ID");
+        try {
+            Map<String, List<String>> out = pg.withConnection(conn -> {
+                Map<String, List<String>> res = new LinkedHashMap<>();
+                for (String t : List.of("kp", "ideology", "card", "podcast", "unitGraph")) {
+                    res.put(t, new ArrayList<>());
+                }
+                try (PreparedStatement ps = conn.prepareStatement(
+                        "SELECT type, doc_id FROM public.content_documents "
+                                + "WHERE book_id = ? AND deleted_at IS NULL ORDER BY doc_id")) {
+                    ps.setString(1, bookId);
+                    try (ResultSet rs = ps.executeQuery()) {
+                        while (rs.next()) {
+                            String type = rs.getString("type");
+                            if (res.containsKey(type)) {
+                                res.get(type).add(rs.getString("doc_id"));
+                            }
+                        }
+                    }
+                }
+                return res;
+            });
+            return Result.OK(out);
+        } catch (Exception e) {
+            log.error("查询教材内容清单失败", e);
+            return Result.error("查询清单失败：" + e.getMessage());
+        }
+    }
+
+    /** 列出某本书某类型的全部文档 */
+    @GetMapping("/files")
+    public Result<List<Map<String, Object>>> files(@RequestParam("bookId") String bookId,
+                                                   @RequestParam("type") String type) {
+        String err = validateBookAndType(bookId, type);
+        if (err != null) return Result.error(err);
+        try {
+            List<Map<String, Object>> list = pg.withConnection(conn -> {
+                List<Map<String, Object>> rows = new ArrayList<>();
+                try (PreparedStatement ps = conn.prepareStatement(
+                        "SELECT doc_id, rev, status, updated_by, updated_at, "
+                                + "char_length(COALESCE(payload->>'text', '')) AS content_len "
+                                + "FROM public.content_documents "
+                                + "WHERE book_id = ? AND type = ? AND deleted_at IS NULL ORDER BY doc_id")) {
+                    ps.setString(1, bookId);
+                    ps.setString(2, type);
+                    try (ResultSet rs = ps.executeQuery()) {
+                        while (rs.next()) {
+                            Map<String, Object> item = new LinkedHashMap<>();
+                            item.put("id", rs.getString("doc_id"));
+                            item.put("rev", rs.getLong("rev"));
+                            item.put("status", rs.getString("status"));
+                            item.put("source", "database");
+                            item.put("updatedBy", rs.getString("updated_by"));
+                            item.put("updatedAt", formatTs(rs.getTimestamp("updated_at")));
+                            item.put("size", rs.getLong("content_len"));
+                            rows.add(item);
+                        }
+                    }
+                }
+                return rows;
+            });
+            return Result.OK(list);
+        } catch (Exception e) {
+            log.error("查询内容文件列表失败", e);
+            return Result.error("查询文件列表失败：" + e.getMessage());
+        }
+    }
+
+    /** 读取单份文档正文 */
+    @GetMapping("/file")
+    public Result<Map<String, Object>> file(@RequestParam("bookId") String bookId,
+                                            @RequestParam("type") String type,
+                                            @RequestParam("id") String id) {
+        String err = validateBookTypeId(bookId, type, id);
+        if (err != null) return Result.error(err);
+        try {
+            Map<String, Object> doc = pg.withConnection(conn -> readDoc(conn, bookId, type, id));
+            if (doc == null) return Result.error("未找到内容：" + id);
+            return Result.OK(doc);
+        } catch (Exception e) {
+            log.error("读取内容文件失败", e);
+            return Result.error("读取内容失败：" + e.getMessage());
+        }
+    }
+
+    /** 保存单份文档（乐观锁 rev 校验 + 自动归档历史版本） */
+    @PutMapping("/file")
+    public Result<Map<String, Object>> saveFile(@RequestBody Map<String, Object> body) {
+        String bookId = str(body.get("bookId"));
+        String type = str(body.get("type"));
+        String id = str(body.get("id"));
+        String content = body.get("content") == null ? null : String.valueOf(body.get("content"));
+        Long expectedRev = body.get("rev") instanceof Number n ? n.longValue() : null;
+        boolean force = Boolean.TRUE.equals(body.get("force"));
+
+        String err = validateBookTypeId(bookId, type, id);
+        if (err != null) return Result.error(err);
+        if (content == null) return Result.error("content 不能为空");
+        String normalized = normalizeContent(type, content);
+        if (normalized == null) return Result.error("JSON 格式不合法，无法保存");
+
+        TextbookPgClient.Actor actor = pg.currentActor();
+        try {
+            Map<String, Object> result = pg.inTransaction(conn ->
+                    upsertDocument(conn, bookId, type, id, normalized, expectedRev, force, actor));
+            if (Boolean.TRUE.equals(result.get("conflict"))) {
+                Result<Map<String, Object>> r = new Result<>();
+                r.setSuccess(false);
+                r.setCode(409);
+                r.setMessage("内容已被其他人修改，请刷新对比或选择强制覆盖");
+                r.setResult(result);
+                return r;
+            }
+            return Result.OK("保存成功", result);
+        } catch (Exception e) {
+            log.error("保存内容失败", e);
+            return Result.error("保存失败：" + e.getMessage());
+        }
+    }
+
+    /** 管理员批量导入（支持前端解压 zip 后批量提交） */
+    @PostMapping("/batch")
+    @SuppressWarnings("unchecked")
+    public Result<Map<String, Object>> batch(@RequestBody Map<String, Object> body) {
+        TextbookPgClient.Actor actor = pg.currentActor();
+        if (!actor.admin()) return Result.error(403, "仅管理员可执行批量导入");
+        String bookId = str(body.get("bookId"));
+        if (!BOOK_ID_RE.matcher(bookId).matches()) return Result.error("非法的教材 ID");
+        Object rawFiles = body.get("files");
+        if (!(rawFiles instanceof List<?> list) || list.isEmpty()) {
+            return Result.error("导入文件列表不能为空");
+        }
+        if (list.size() > MAX_BATCH_FILES) {
+            return Result.error("单次最多导入 " + MAX_BATCH_FILES + " 个文件");
+        }
+        try {
+            Map<String, Object> summary = pg.inTransaction(conn -> {
+                int saved = 0;
+                List<Map<String, Object>> errors = new ArrayList<>();
+                for (Object itemObj : list) {
+                    if (!(itemObj instanceof Map<?, ?> item)) continue;
+                    String type = str(item.get("type"));
+                    String id = str(item.get("id"));
+                    String content = item.get("content") == null ? null : String.valueOf(item.get("content"));
+                    String vErr = validateBookTypeId(bookId, type, id);
+                    if (vErr != null || content == null) {
+                        errors.add(Map.of("type", type, "id", id, "error", vErr != null ? vErr : "内容为空"));
+                        continue;
+                    }
+                    String normalized = normalizeContent(type, content);
+                    if (normalized == null) {
+                        errors.add(Map.of("type", type, "id", id, "error", "JSON 格式错误"));
+                        continue;
+                    }
+                    upsertDocument(conn, bookId, type, id, normalized, null, true, actor);
+                    saved++;
+                }
+                Map<String, Object> out = new LinkedHashMap<>();
+                out.put("bookId", bookId);
+                out.put("saved", saved);
+                out.put("failed", errors.size());
+                out.put("errors", errors);
+                return out;
+            });
+            return Result.OK("批量导入完成", summary);
+        } catch (Exception e) {
+            log.error("批量导入失败", e);
+            return Result.error("批量导入失败：" + e.getMessage());
+        }
+    }
+
+    /** 逻辑删除单份文档 */
+    @DeleteMapping("/file")
+    public Result<Map<String, Object>> deleteFile(@RequestParam("bookId") String bookId,
+                                                  @RequestParam("type") String type,
+                                                  @RequestParam("id") String id) {
+        TextbookPgClient.Actor actor = pg.currentActor();
+        if (!actor.admin()) return Result.error(403, "仅管理员可删除文档");
+        String err = validateBookTypeId(bookId, type, id);
+        if (err != null) return Result.error(err);
+        try {
+            pg.inTransaction(conn -> {
+                Map<String, Object> existing = readDoc(conn, bookId, type, id);
+                if (existing != null) {
+                    archiveVersion(conn, bookId, type, id, ((Number) existing.get("rev")).longValue(),
+                            String.valueOf(existing.get("content")), actor);
+                }
+                try (PreparedStatement ps = conn.prepareStatement(
+                        "UPDATE public.content_documents SET deleted_at = now(), updated_by = ?, updated_at = now() "
+                                + "WHERE book_id = ? AND type = ? AND doc_id = ?")) {
+                    ps.setString(1, actor.id());
+                    ps.setString(2, bookId);
+                    ps.setString(3, type);
+                    ps.setString(4, id);
+                    ps.executeUpdate();
+                }
+                return null;
+            });
+            return Result.OK("已删除", Map.of("bookId", bookId, "type", type, "id", id));
+        } catch (Exception e) {
+            log.error("删除内容失败", e);
+            return Result.error("删除失败：" + e.getMessage());
+        }
+    }
+
+    /** 查询历史版本列表 */
+    @GetMapping("/versions")
+    public Result<List<Map<String, Object>>> versions(@RequestParam("bookId") String bookId,
+                                                      @RequestParam("type") String type,
+                                                      @RequestParam("id") String id) {
+        String err = validateBookTypeId(bookId, type, id);
+        if (err != null) return Result.error(err);
+        try {
+            List<Map<String, Object>> list = pg.withConnection(conn -> {
+                List<Map<String, Object>> rows = new ArrayList<>();
+                try (PreparedStatement ps = conn.prepareStatement(
+                        "SELECT rev, actor_id, actor_name, created_at, "
+                                + "char_length(COALESCE(payload->>'text', '')) AS content_len "
+                                + "FROM public.content_document_versions "
+                                + "WHERE book_id = ? AND type = ? AND doc_id = ? ORDER BY rev DESC LIMIT 100")) {
+                    ps.setString(1, bookId);
+                    ps.setString(2, type);
+                    ps.setString(3, id);
+                    try (ResultSet rs = ps.executeQuery()) {
+                        while (rs.next()) {
+                            Map<String, Object> item = new LinkedHashMap<>();
+                            long rev = rs.getLong("rev");
+                            item.put("rev", rev);
+                            item.put("file", "v" + rev);
+                            item.put("actorId", rs.getString("actor_id"));
+                            item.put("actorName", rs.getString("actor_name"));
+                            item.put("createdAt", formatTs(rs.getTimestamp("created_at")));
+                            item.put("size", rs.getLong("content_len"));
+                            rows.add(item);
+                        }
+                    }
+                }
+                return rows;
+            });
+            return Result.OK(list);
+        } catch (Exception e) {
+            log.error("查询历史版本失败", e);
+            return Result.error("查询历史版本失败：" + e.getMessage());
+        }
+    }
+
+    /** 读取指定历史版本正文 */
+    @GetMapping("/version")
+    public Result<Map<String, Object>> version(@RequestParam("bookId") String bookId,
+                                               @RequestParam("type") String type,
+                                               @RequestParam("id") String id,
+                                               @RequestParam("rev") long rev) {
+        String err = validateBookTypeId(bookId, type, id);
+        if (err != null) return Result.error(err);
+        try {
+            Map<String, Object> row = pg.withConnection(conn -> {
+                try (PreparedStatement ps = conn.prepareStatement(
+                        "SELECT rev, payload->>'text' AS content, actor_id, actor_name, created_at "
+                                + "FROM public.content_document_versions "
+                                + "WHERE book_id = ? AND type = ? AND doc_id = ? AND rev = ?")) {
+                    ps.setString(1, bookId);
+                    ps.setString(2, type);
+                    ps.setString(3, id);
+                    ps.setLong(4, rev);
+                    try (ResultSet rs = ps.executeQuery()) {
+                        if (!rs.next()) return null;
+                        Map<String, Object> out = new LinkedHashMap<>();
+                        out.put("rev", rs.getLong("rev"));
+                        out.put("content", rs.getString("content"));
+                        out.put("actorId", rs.getString("actor_id"));
+                        out.put("actorName", rs.getString("actor_name"));
+                        out.put("createdAt", formatTs(rs.getTimestamp("created_at")));
+                        return out;
+                    }
+                }
+            });
+            if (row == null) return Result.error("未找到版本 v" + rev);
+            return Result.OK(row);
+        } catch (Exception e) {
+            log.error("读取历史版本失败", e);
+            return Result.error("读取历史版本失败：" + e.getMessage());
+        }
+    }
+
+    /** 回滚到指定历史版本（作为新版本写入，回滚本身也可再撤销） */
+    @PostMapping("/rollback")
+    public Result<Map<String, Object>> rollback(@RequestBody Map<String, Object> body) {
+        String bookId = str(body.get("bookId"));
+        String type = str(body.get("type"));
+        String id = str(body.get("id"));
+        Long rev = body.get("rev") instanceof Number n ? n.longValue() : null;
+        if (rev == null && body.get("file") != null) {
+            String f = String.valueOf(body.get("file")).replaceFirst("^v", "");
+            try { rev = Long.parseLong(f); } catch (NumberFormatException ignored) {}
+        }
+        String err = validateBookTypeId(bookId, type, id);
+        if (err != null) return Result.error(err);
+        if (rev == null) return Result.error("缺少目标版本号 rev");
+
+        long targetRev = rev;
+        TextbookPgClient.Actor actor = pg.currentActor();
+        try {
+            Map<String, Object> saved = pg.inTransaction(conn -> {
+                String oldContent = null;
+                try (PreparedStatement ps = conn.prepareStatement(
+                        "SELECT payload->>'text' AS content FROM public.content_document_versions "
+                                + "WHERE book_id = ? AND type = ? AND doc_id = ? AND rev = ?")) {
+                    ps.setString(1, bookId);
+                    ps.setString(2, type);
+                    ps.setString(3, id);
+                    ps.setLong(4, targetRev);
+                    try (ResultSet rs = ps.executeQuery()) {
+                        if (rs.next()) oldContent = rs.getString("content");
+                    }
+                }
+                if (oldContent == null) throw new IllegalArgumentException("未找到历史版本 v" + targetRev);
+                return upsertDocument(conn, bookId, type, id, oldContent, null, true, actor);
+            });
+            return Result.OK("已回滚到 v" + targetRev, saved);
+        } catch (IllegalArgumentException e) {
+            return Result.error(e.getMessage());
+        } catch (Exception e) {
+            log.error("回滚失败", e);
+            return Result.error("回滚失败：" + e.getMessage());
+        }
+    }
+
+    private Map<String, Object> readDoc(Connection conn, String bookId, String type, String id) throws Exception {
+        try (PreparedStatement ps = conn.prepareStatement(
+                "SELECT doc_id, payload->>'text' AS content, rev, status, updated_by, updated_at, deleted_at "
+                        + "FROM public.content_documents WHERE book_id = ? AND type = ? AND doc_id = ?")) {
+            ps.setString(1, bookId);
+            ps.setString(2, type);
+            ps.setString(3, id);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (!rs.next() || rs.getTimestamp("deleted_at") != null) return null;
+                Map<String, Object> out = new LinkedHashMap<>();
+                out.put("bookId", bookId);
+                out.put("type", type);
+                out.put("id", rs.getString("doc_id"));
+                out.put("content", rs.getString("content"));
+                out.put("rev", rs.getLong("rev"));
+                out.put("status", rs.getString("status"));
+                out.put("source", "database");
+                out.put("updatedBy", rs.getString("updated_by"));
+                out.put("updatedAt", formatTs(rs.getTimestamp("updated_at")));
+                return out;
+            }
+        }
+    }
+
+    private Map<String, Object> upsertDocument(Connection conn, String bookId, String type, String id,
+                                               String content, Long expectedRev, boolean force,
+                                               TextbookPgClient.Actor actor) throws Exception {
+        Long currentRev = null;
+        String currentText = null;
+        boolean deleted = false;
+        try (PreparedStatement ps = conn.prepareStatement(
+                "SELECT rev, payload->>'text' AS content, deleted_at FROM public.content_documents "
+                        + "WHERE book_id = ? AND type = ? AND doc_id = ? FOR UPDATE")) {
+            ps.setString(1, bookId);
+            ps.setString(2, type);
+            ps.setString(3, id);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (rs.next()) {
+                    currentRev = rs.getLong("rev");
+                    currentText = rs.getString("content");
+                    deleted = rs.getTimestamp("deleted_at") != null;
+                }
+            }
+        }
+
+        if (!force && expectedRev != null && currentRev != null && !deleted && !expectedRev.equals(currentRev)) {
+            Map<String, Object> conflict = new LinkedHashMap<>();
+            conflict.put("conflict", true);
+            conflict.put("code", "CONFLICT");
+            conflict.put("currentRev", currentRev);
+            conflict.put("currentContent", currentText);
+            return conflict;
+        }
+
+        if (currentRev != null && currentText != null) {
+            archiveVersion(conn, bookId, type, id, currentRev, currentText, actor);
+        }
+
+        long nextRev = currentRev == null ? 1L : currentRev + 1L;
+        String payloadJson = mapper.writeValueAsString(Map.of("text", content));
+
+        if (currentRev == null) {
+            try (PreparedStatement ps = conn.prepareStatement(
+                    "INSERT INTO public.content_documents (book_id, type, doc_id, payload, rev, updated_by, updated_at, deleted_at) "
+                            + "VALUES (?, ?, ?, ?::jsonb, ?, ?, now(), NULL)")) {
+                ps.setString(1, bookId);
+                ps.setString(2, type);
+                ps.setString(3, id);
+                ps.setString(4, payloadJson);
+                ps.setLong(5, nextRev);
+                ps.setString(6, actor.id());
+                ps.executeUpdate();
+            }
+        } else {
+            try (PreparedStatement ps = conn.prepareStatement(
+                    "UPDATE public.content_documents SET payload = ?::jsonb, rev = ?, updated_by = ?, "
+                            + "updated_at = now(), deleted_at = NULL WHERE book_id = ? AND type = ? AND doc_id = ?")) {
+                ps.setString(1, payloadJson);
+                ps.setLong(2, nextRev);
+                ps.setString(3, actor.id());
+                ps.setString(4, bookId);
+                ps.setString(5, type);
+                ps.setString(6, id);
+                ps.executeUpdate();
+            }
+        }
+
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("bookId", bookId);
+        out.put("type", type);
+        out.put("id", id);
+        out.put("rev", nextRev);
+        out.put("updatedBy", actor.id());
+        out.put("content", content);
+        return out;
+    }
+
+    private void archiveVersion(Connection conn, String bookId, String type, String id,
+                                long rev, String text, TextbookPgClient.Actor actor) throws Exception {
+        String payloadJson = mapper.writeValueAsString(Map.of("text", text));
+        try (PreparedStatement ps = conn.prepareStatement(
+                "INSERT INTO public.content_document_versions (book_id, type, doc_id, rev, payload, actor_id, actor_name) "
+                        + "VALUES (?, ?, ?, ?, ?::jsonb, ?, ?) ON CONFLICT (book_id, type, doc_id, rev) DO NOTHING")) {
+            ps.setString(1, bookId);
+            ps.setString(2, type);
+            ps.setString(3, id);
+            ps.setLong(4, rev);
+            ps.setString(5, payloadJson);
+            ps.setString(6, actor.id());
+            ps.setString(7, actor.name());
+            ps.executeUpdate();
+        }
+    }
+
+    private String normalizeContent(String type, String content) {
+        if (!JSON_TYPES.contains(type)) return content;
+        try {
+            Object parsed = mapper.readValue(content, Object.class);
+            return mapper.writerWithDefaultPrettyPrinter().writeValueAsString(parsed);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private <T> T parseJson(String raw, Class<T> clazz) {
+        if (raw == null || raw.isBlank()) return null;
+        try {
+            return mapper.readValue(raw, clazz);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private String validateBookAndType(String bookId, String type) {
+        if (bookId == null || !BOOK_ID_RE.matcher(bookId).matches()) return "非法的教材 ID";
+        if (type == null || !ALLOWED_TYPES.contains(type)) return "不支持的内容类型：" + type;
+        return null;
+    }
+
+    private String validateBookTypeId(String bookId, String type, String id) {
+        String err = validateBookAndType(bookId, type);
+        if (err != null) return err;
+        if (id == null || !DOC_ID_RE.matcher(id).matches()) return "非法的内容 ID：" + id;
+        return null;
+    }
+
+    private static String str(Object o) {
+        return o == null ? "" : String.valueOf(o).trim();
+    }
+
+    private static String formatTs(Timestamp ts) {
+        return ts == null ? null : ts.toInstant().toString();
+    }
+}
