@@ -1,0 +1,244 @@
+[
+  {
+    "id": "8625293458249818112",
+    "title": "无人机应用技术导论",
+    "subtitle": "",
+    "description": "全面系统地介绍无人机应用技术的基础知识、核心原理及实践应用",
+    "cover": "https://images.unsplash.com/photo-1473968512647-3e447244af8f?w=800&q=80",
+    "author": "无人机应用技术导论",
+    "publishDate": "",
+    "category": "无人机",
+    "tags": [
+      "无人机",
+      "应用技术",
+      "智能制造"
+    ],
+    "enabled": true,
+    "pipeline_id": "b1e00un38r",
+    "appid": "3f8f90da127c4e66ac1e379dd2594a5f"
+  },
+  {
+    "id": "8432622928043778048",
+    "title": "民航商务礼仪",
+    "subtitle": "",
+    "description": "全面系统地介绍民航商务礼仪的基础知识。",
+    "cover": "src/config/bookData/8432622928043778048/cover.jpg",
+    "author": "民航商务礼仪",
+    "publishDate": "",
+    "category": "民航",
+    "tags": [
+      "民航",
+      "商务礼仪"
+    ],
+    "enabled": true,
+    "pipeline_id": "b1e00un38r",
+    "appid": "4a0ac96ee96d4f69b99164a165c16c17"
+  },
+  {
+    "id": "8432618937641672704",
+    "title": "民航服务礼仪",
+    "subtitle": "",
+    "description": "全面系统地介绍民航服务礼仪的基础知识。",
+    "cover": "src/config/bookData/8432618937641672704/cover.png",
+    "author": "民航服务礼仪",
+    "publishDate": "",
+    "category": "民航",
+    "tags": [
+      "民航",
+      "服务礼仪"
+    ],
+    "enabled": true,
+    "pipeline_id": "e0xn8tyguh",
+    "appid": "442a02c382db4887adc8f23dbb42b7d3"
+  },
+  {
+    "id": "8641003944115118080",
+    "title": "民航安检英语",
+    "subtitle": "",
+    "description": "民航安检英语。",
+    "cover": "src/config/bookData/8641003944115118080/cover.png",
+    "author": "民航安检英语",
+    "publishDate": "",
+    "category": "安检英语",
+    "tags": [
+      "民航",
+      "安检英语"
+    ],
+    "enabled": true,
+    "pipeline_id": "e0xn8tyguh",
+    "appid": "442a02c382db4887adc8f23dbb42b7d3"
+  },
+  {
+    "id": "8573921243959730176",
+    "title": "民航服务基本技能（第2版）",
+    "subtitle": "",
+    "description": "民航服务基本技能（第2版）",
+    "cover": "src/config/bookData/8641003944115118080/cover.png",
+    "author": "民航服务基本技能（第2版）",
+    "publishDate": "",
+    "category": "服务技能",
+    "tags": [
+      "民航",
+      "服务技能"
+    ],
+    "enabled": true,
+    "pipeline_id": "rhvigewao0",
+    "appid": "442a02c382db4887adc8f23dbb42b7d3"
+  },
+  {
+    "id": "8717772491412938752",
+    "title": "基于PyTorch的深度学习与计算机视觉",
+    "subtitle": "",
+    "description": "基于PyTorch的深度学习与计算机视觉",
+    "cover": "src/config/bookData/8717772491412938752/cover.png",
+    "author": "基于PyTorch的深度学习与计算机视觉",
+    "publishDate": "",
+    "category": "深度学习",
+    "tags": [
+      "深度学习",
+      "计算机视觉"
+    ],
+    "enabled": true,
+    "pipeline_id": "gd8ltgc5ub",
+    "appid": "ff4511f65b12430595fce9ab5a7460a7"
+  },
+  {
+    "id": "8713503228703481856",
+    "title": "汽车自动变速器构造与维修（第 2 版）",
+    "subtitle": "",
+    "description": "",
+    "cover": "src/config/bookData/8713503228703481856/cover.png",
+    "author": "",
+    "publishDate": "",
+    "category": "",
+    "tags": [],
+    "enabled": true,
+    "pipeline_id": "klk9nh0h27",
+    "appid": "ff4511f65b12430595fce9ab5a7460a7"
+  },
+  {
+    "id": "8719629364965875712",
+    "title": "集成电路测试原理",
+    "subtitle": "",
+    "description": "",
+    "cover": "src/config/bookData/8719629364965875712/cover.png",
+    "author": "",
+    "publishDate": "",
+    "category": "",
+    "tags": [],
+    "enabled": true,
+    "pipeline_id": "76fwvhfu1c",
+    "appid": "ff4511f65b12430595fce9ab5a7460a7"
+  },
+  {
+    "id": "8712324373980585984",
+    "title": "航空电子技术",
+    "subtitle": "",
+    "description": "",
+    "cover": "src/config/bookData/8712324373980585984/cover.png",
+    "author": "",
+    "publishDate": "",
+    "category": "",
+    "tags": [],
+    "enabled": true,
+    "pipeline_id": "2w8kdk10a9",
+    "appid": "ff4511f65b12430595fce9ab5a7460a7"
+  },
+  {
+    "id": "8407877133787013120",
+    "title": "大学生心理健康",
+    "subtitle": "",
+    "description": "",
+    "cover": "src/config/bookData/8407877133787013120/cover.png",
+    "author": "",
+    "publishDate": "",
+    "category": "",
+    "tags": [],
+    "enabled": true,
+    "pipeline_id": "",
+    "appid": ""
+  },
+  {
+    "id": "8753330031725715456",
+    "title": "客舱设备与旅客服务",
+    "subtitle": "",
+    "description": "",
+    "cover": "src/config/bookData/客舱设备与旅客服务/cover.png",
+    "author": "",
+    "publishDate": "",
+    "category": "",
+    "tags": [],
+    "enabled": true,
+    "pipeline_id": "",
+    "appid": ""
+  },
+  {
+    "id": "8542428470715686912",
+    "title": "民航概论（第2版）",
+    "subtitle": "",
+    "description": "民航概论（第2版）",
+    "cover": "src/config/bookData/8542428470715686912/podcast/4258/cover.jpg",
+    "author": "民航概论（第2版）",
+    "publishDate": "",
+    "category": "民航",
+    "tags": [
+      "民航",
+      "民航概论"
+    ],
+    "enabled": true,
+    "pipeline_id": "",
+    "appid": ""
+  },
+  {
+    "id": "9990000000000000001",
+    "title": "测试书-仅对话",
+    "subtitle": "",
+    "description": "用于验证只启用 AI 伴学对话功能的测试教材。",
+    "cover": "",
+    "author": "测试教材",
+    "publishDate": "",
+    "category": "测试",
+    "tags": [
+      "测试",
+      "AI伴学"
+    ],
+    "enabled": true,
+    "pipeline_id": "",
+    "appid": ""
+  },
+  {
+    "id": "8521729778211954688",
+    "title": "民航旅客运输（第2版）",
+    "subtitle": "",
+    "description": "",
+    "cover": "",
+    "author": "民航旅客运输（第2版）",
+    "publishDate": "",
+    "category": "民航",
+    "tags": [
+      "民航",
+      "旅客运输"
+    ],
+    "enabled": true,
+    "pipeline_id": "",
+    "appid": ""
+  },
+  {
+    "id": "8555116598881755136",
+    "title": "民航安全检查实务（第2版）",
+    "subtitle": "",
+    "description": "民航安全检查实务（第2版）",
+    "cover": "src/config/bookData/8555116598881755136/podcast/E01_项目一任务一_民航安检发展史/cover.png",
+    "author": "民航安全检查实务（第2版）",
+    "publishDate": "",
+    "category": "民航",
+    "tags": [
+      "民航",
+      "安全检查",
+      "安检"
+    ],
+    "enabled": true,
+    "pipeline_id": "",
+    "appid": ""
+  }
+]

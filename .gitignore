@@ -22,3 +22,4 @@ doc/
 ReadAny/
 textbook-llm-trace/
 .pnpm-store/
+jeecg-boot/db/backups/

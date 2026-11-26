@@ -70,9 +70,81 @@ export const onlinePreview = {
     ignoreAuth: false,
   },
   component: () => import('/@/components/onlinePreview/WpsFileView.vue'),
-}
+};
 
+const syncBookParam = (to: any) => {
+  if (to?.params?.bookId) {
+    localStorage.setItem('currentBookId', String(to.params.bookId));
+  }
+};
 
+/** 教材独立全屏用户端路由（1:1 迁自 AIBOOK-CHAT，支持直接 URL 打开与刷新） */
+export const TextbookPortalRoutes: AppRouteRecordRaw[] = [
+  {
+    path: '/textbook-portal',
+    name: 'BooksList',
+    component: () => import('/@/views/super/airag/aitextbook/user-portal/views/BooksListView.vue'),
+    meta: { title: '选择教材', ignoreAuth: false },
+  },
+  {
+    path: '/textbook-portal/home/:bookId?',
+    name: 'Home',
+    beforeEnter: syncBookParam,
+    component: () => import('/@/views/super/airag/aitextbook/user-portal/views/HomeView.vue'),
+    meta: { title: '教材工作台', ignoreAuth: false },
+  },
+  {
+    path: '/textbook-portal/ideological/:bookId?',
+    name: 'IdeologicalEducation',
+    beforeEnter: syncBookParam,
+    component: () => import('/@/views/super/airag/aitextbook/user-portal/views/IdeologicalEducationView.vue'),
+    meta: { title: '课程思政', ignoreAuth: false },
+  },
+  {
+    path: '/textbook-portal/kp/:bookId?',
+    name: 'KnowledgePoints',
+    beforeEnter: syncBookParam,
+    component: () => import('/@/views/super/airag/aitextbook/user-portal/views/KnowledgePointsView.vue'),
+    meta: { title: '知识点', ignoreAuth: false },
+  },
+  {
+    path: '/textbook-portal/podcast/:bookId?',
+    name: 'Podcast',
+    beforeEnter: syncBookParam,
+    component: () => import('/@/views/super/airag/aitextbook/user-portal/views/PodcastView.vue'),
+    meta: { title: '教材播客', ignoreAuth: false },
+  },
+  {
+    path: '/textbook-portal/podcastdetail/:bookId/:id',
+    name: 'PodcastDetail',
+    beforeEnter: syncBookParam,
+    component: () => import('/@/views/super/airag/aitextbook/user-portal/views/PodcastDetailView.vue'),
+    meta: { title: '播客详情', ignoreAuth: false },
+  },
+  {
+    path: '/textbook-portal/knowledge-cards/:bookId?',
+    name: 'KnowledgeCards',
+    beforeEnter: syncBookParam,
+    component: () => import('/@/views/super/airag/aitextbook/user-portal/views/KnowledgeCardsView.vue'),
+    meta: { title: '知识卡片', ignoreAuth: false },
+  },
+  {
+    path: '/textbook-portal/knowledge-graph/:bookId?',
+    name: 'KnowledgeGraph',
+    beforeEnter: syncBookParam,
+    component: () => import('/@/views/super/airag/aitextbook/user-portal/views/KnowledgeGraphView.vue'),
+    meta: { title: '知识图谱', ignoreAuth: false },
+  },
+];
 
 // Basic routing without permission
-export const basicRoutes = [LoginRoute, RootRoute, REDIRECT_ROUTE, PAGE_NOT_FOUND_ROUTE, TokenLoginRoute, Oauth2LoginRoute, onlinePreview];
+export const basicRoutes = [
+  LoginRoute,
+  RootRoute,
+  REDIRECT_ROUTE,
+  ...TextbookPortalRoutes,
+  PAGE_NOT_FOUND_ROUTE,
+  TokenLoginRoute,
+  Oauth2LoginRoute,
+  onlinePreview,
+];
