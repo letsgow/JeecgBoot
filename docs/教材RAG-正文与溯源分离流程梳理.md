@@ -1,12 +1,12 @@
 # 教材 RAG：块 JSON 入口、版本存储、分片溯源与召回
 
-> 更新日期：2026-11-20。依据当前项目代码和最新讨论重新整理。
+> 更新日期：2026-12-02（2026-11-20 初稿梳理块 JSON 与溯源分离方案；2026-12-02 补充「教材资源管理」模块相关的 MySQL / PostgreSQL 数据库详细改动说明）。
 >
-> **本文只更新方案文档，没有修改 Java、前端、数据库或 HTML 文件，也没有执行迁移。**
+> **本次编辑仅补充文档，不修改业务代码，也不直接执行线上数据库迁移。**块 JSON 迁移脚本（`jeecg-boot/db/textbook-block-json-migration.sql`）与教材资源管理脚本（`jeecg-boot/db/textbook-content-menu.sql`、`jeecg-boot/db/textbook-content-pg-schema.sql`）均已随代码提交在仓库中，下文依据现行源码与 SQL 脚本整理。
 >
-> 最新方向：后续教材只提交块 JSON，不再向知识库提交 Markdown；一本教材有多个 lesson，知识库后续有多本教材。
+> 最新方向：后续教材只提交块 JSON，不再向知识库提交 Markdown；一本教材有多个 lesson，知识库后续有多本教材；同时「教材资源管理」将教材 Agent 管理、教材内容管理（思政/知识点/卡片/播客/单元图谱/全书图谱）与内容审核记录统一分组，并复用现有 PostgreSQL（pgvector）实例存储内容、图谱协同与审核数据。
 >
-> 标记约定：**【新增】**需要新加能力或字段；**【修改】**调整已有实现；**【保留】**沿用已有能力；**【建议】**尚需确认的设计。数据库新增项同时使用红色 HTML 标记，Markdown 阅读器不支持颜色时以文字标记为准。
+> 标记约定：**【新增】**需要新加能力、表或字段；**【修改】**调整已有实现；**【保留】**沿用已有能力；**【建议】**尚需确认的设计。数据库新增项同时使用红色 HTML 标记，Markdown 阅读器不支持颜色时以文字标记为准。
 
 ## 1. 先明确最终方案
 
@@ -188,21 +188,29 @@ knowledgeId + importId + lessonRecordId + blockId + 块内范围
 
 ### 4.1 当前数据存储分工
 
-| 数据库类型 | 现有表 | 存什么 | 最新变化 |
-|---|---|---|---|
-| MySQL，关系型，InnoDB | `airag_textbook_source` | 上传暂存内容与业务归属 | 【修改】textbook 分类存 lesson JSON；调整覆盖身份及教材过滤 |
-| MySQL，关系型，InnoDB | `airag_textbook_lesson` | 每个正式版本的 lesson 原始快照 | <span style="color:#c62828">【新增】`blocks_json JSON`</span>；【修改】markdown 可空 |
-| MySQL，关系型，InnoDB | `airag_textbook_section` | 章节树、标题、干净章节正文 | <span style="color:#c62828">【建议新增】`heading_block_id VARCHAR(128)`</span>；【修改】旧 Markdown 坐标可空 |
-| MySQL，关系型，InnoDB | `airag_textbook_chunk` | 干净分片正文、分片范围 | <span style="color:#c62828">【新增】`source_refs JSON`</span> |
-| MySQL，关系型，InnoDB | `airag_textbook_import` | 导入版本、状态、模型与向量表定位 | 【保留】表；【修改】指纹输入与块数据校验 |
-| MySQL，关系型，InnoDB | `airag_textbook_binding` | 每本教材的活动版本绑定 | 【保留】`knowledge_id + textbook_id` 绑定 |
-| MySQL，关系型，InnoDB | `airag_knowledge` / `airag_model` | 知识库、模型配置 | 【保留】 |
-| MySQL，关系型，InnoDB | `airag_textbook_graph_entity` / `airag_textbook_graph_relation` / `airag_textbook_graph_link` | 版本化知识图谱及章节映射 | 【保留】现有表；【修改】来源匹配兼容性需审查 |
-| PostgreSQL，关系型，pgvector 扩展 | `{base}_textbook_{modelKey12}_{dimension}` | 向量、干净文本、定位 Metadata | 【保留】动态表结构，不新增完整来源数组 |
+| 数据库类型 | 所属模块 | 现有 / 新增表（或视图） | 存什么 | 最新变化 |
+|---|---|---|---|---|
+| MySQL，关系型，InnoDB | 教材 RAG | `airag_textbook_source` | 上传暂存内容与业务归属 | 【修改】textbook 分类存 lesson JSON；替换旧文件名唯一键为 `source_identity`，新增 `knowledge_textbook` 索引 |
+| MySQL，关系型，InnoDB | 教材 RAG | `airag_textbook_lesson` | 每个正式版本的 lesson 原始快照 | <span style="color:#c62828">【新增】`blocks_json JSON`</span>；【修改】`markdown` 可空 |
+| MySQL，关系型，InnoDB | 教材 RAG | `airag_textbook_section` | 章节树、标题、干净章节正文 | <span style="color:#c62828">【新增】`heading_block_id VARCHAR(128)`</span>；【修改】`data_hash` 重命名为 `source_ref`，旧 Markdown 坐标可空 |
+| MySQL，关系型，InnoDB | 教材 RAG | `airag_textbook_chunk` | 干净分片正文、分片范围 | <span style="color:#c62828">【新增】`source_refs JSON`</span> |
+| MySQL，关系型，InnoDB | 教材 RAG | `airag_textbook_import` | 导入版本、状态、模型与向量表定位 | 【保留】表；【修改】指纹输入与块数据校验 |
+| MySQL，关系型，InnoDB | 教材 RAG | `airag_textbook_binding` | 每本教材的活动版本绑定 | 【保留】`knowledge_id + textbook_id` 绑定 |
+| MySQL，关系型，InnoDB | 教材 RAG | `airag_knowledge` / `airag_model` | 知识库、模型配置 | 【保留】 |
+| MySQL，关系型，InnoDB | 教材 RAG | `airag_textbook_graph_entity` / `airag_textbook_graph_relation` / `airag_textbook_graph_link` | RAG 版本化知识图谱及章节映射 | 【保留】表；【修改】`airag_textbook_graph_link.data_hash` 重命名为 `source_ref` |
+| MySQL，关系型，InnoDB | 教材问答会话 | `airag_textbook_session` / `airag_textbook_message` | 教材 AI 多轮会话归属、轮次状态与消息历史 | 【保留】由 `V3.9.5_2__textbook_session_history.sql` 创建 |
+| MySQL，关系型，InnoDB | 教材资源管理 | `sys_permission` / `sys_role_permission` / `sys_dict_item` | 「教材资源管理」一级菜单、子菜单归属、admin 授权及 `chatTextbook` 应用类型字典 | 【修改 / 新增数据】见第 10.2 节（`textbook-content-menu.sql` 与 `textbook-agent-menu.sql`） |
+| PostgreSQL，pgvector 扩展 | 教材 RAG | `{base}_textbook_{modelKey12}_{dimension}` | 向量、干净文本、定位 Metadata | 【保留】动态表结构，不新增完整来源数组 |
+| PostgreSQL（复用同 PG 实例，`public` schema） | 教材资源管理 | <span style="color:#c62828">`textbook_books` / `content_documents` / `content_document_versions`</span> | 教材目录与播客元数据、五类衍生内容（思政/KP/卡片/单元图谱/播客）及历史版本快照 | <span style="color:#c62828">【新增 3 张表】</span>支持乐观锁与回滚，详见第 10.4 节 |
+| PostgreSQL（复用同 PG 实例，`public` schema） | 教材资源管理 | <span style="color:#c62828">`graph_entities` / `graph_relations` / `graph_meta` / `graph_ops` / `graph_snapshots`</span> | 教材在线知识图谱行级编辑、多人协同乐观锁、变更审计与整书命名快照 | <span style="color:#c62828">【新增 5 张表】</span>与 MySQL RAG 图谱表相互独立，详见第 10.5 节 |
+| PostgreSQL（复用同 PG 实例，`public` schema） | 教材资源管理 | <span style="color:#c62828">`review_records` / `review_latest`（视图） / `review_notices` / `book_review_assignments`</span> | 衍生内容审核记录、最新审核结论视图、复审通知与审核/图谱编辑分工 | <span style="color:#c62828">【新增 3 张表 + 1 个视图】</span>只追加可审计，详见第 10.6 节 |
 
-**红色标记都是现有 MySQL 表中的拟新增字段，没有需要新建的数据库或 block 表。**
+**存储范围说明：**
 
-真实 MySQL schema 名取自当前连接配置；不能仅凭 Java 表定义认定某个部署环境的数据库名。真实 PG 表名通过 `airag_textbook_import.vector_table` 查询，不把上面的占位名当字面表名。
+- **教材 RAG 块 JSON 链路**：只在现有 MySQL 教材表上新增列与调整索引，不新建数据库，也不新建独立的 `block` 表或溯源表。
+- **教材资源管理模块**：不新增独立数据库中间件，直接在现有 `jeecg.ai-rag.embed-store.*` 指向的 PostgreSQL 实例（本地默认 `jeecg_pgvector`）的 `public` schema 下新建 **11 张业务表 + 1 个视图**，并在 MySQL 的 Jeecg 系统表中补充菜单、角色授权与字典项数据。
+
+真实 MySQL schema 名取自当前连接配置；不能仅凭 Java 表定义认定某个部署环境的数据库名。真实 PG 向量表名通过 `airag_textbook_import.vector_table` 查询，不把上面的占位名当字面表名；教材资源管理 PG 表固定建在 `public` schema 下。
 
 ### 4.2 这样合理吗
 
@@ -515,7 +523,7 @@ MySQL 与 PG 不是一个跨库事务。BUILDING/COMPLETE/FAILED 加绑定切换
 
 历史 source_refs 为 NULL 表示尚无新来源契约；不能包装为 `[]` 后声称旧数据已完成来源迁移。新有效 Chunk 应有可校验的来源，不能仅含合成分隔符。
 
-### 8.7 迁移 SQL 示例：尚未执行
+### 8.7 迁移 SQL 示例与已落地脚本说明
 
 以下只覆盖正文存储的列与可空约束，**不是一份可直接上线的完整迁移脚本**：
 
@@ -533,15 +541,14 @@ ALTER TABLE airag_textbook_section
     MODIFY COLUMN end_offset INT NULL;
 ```
 
-第三条中的 heading_block_id 是建议项，应确认后再实施。还必须处理：
+实际已落地的完整幂等迁移脚本位于 `jeecg-boot/db/textbook-block-json-migration.sql`（通过存储过程 `migrate_textbook_block_json()` 实现，适用于 MySQL 5.7 / 8.0）。除上述列改动外，脚本还落地了以下结构升级与前置审计：
 
-- source 旧文件名唯一键的替换与历史同 lesson 重复行审计。
-- 多教材 graph 归属与唯一性；图谱行的 unit_id、lesson_id 为空时，MySQL 唯一键的 NULL 语义不能保证“一教材一图谱”。
-- 建表 `createSchema()` 与旧库 ALTER 两条路径；`CREATE TABLE IF NOT EXISTS` 不会升级已有表。
-- 现有 Java record 的原始 Markdown/不可空 int 字段、INSERT 参数和查询读取方式同步修改。
-- MySQL 版本是否支持原生 JSON，线上已存在列/约束如何幂等迁移。
+- **前置数据审计（阻断式）**：校验 `airag_textbook_source` 的 `category`、`textbook_id`/`unit_id`/`lesson_id`（19 位数字字符串）及同业务身份重复记录，校验已有 `blocks_json`/`source_refs` 列类型必须为 `json`，校验已有 `source_identity` 索引定义兼容性；异常时 `SIGNAL SQLSTATE '45000'` 终止，不自动删除历史记录。
+- **字段重命名**：`airag_textbook_section.data_hash` 与 `airag_textbook_graph_link.data_hash` 均通过 `CHANGE COLUMN` 重命名为 `source_ref VARCHAR(128) NULL`。
+- **暂存表约束与索引重构**：将 `airag_textbook_source` 中 `category = 'graph'` 行的 `unit_id`/`lesson_id` 归一化为空串 `''`；将 `textbook_id` 设为 `NOT NULL`、`unit_id`/`lesson_id` 设为 `NOT NULL DEFAULT ''`；删除旧文件名唯一索引 `source_file`；新增唯一索引 `source_identity (knowledge_id, category, textbook_id, unit_id, lesson_id)` 与查询索引 `knowledge_textbook (knowledge_id, textbook_id, category)`。
+- **双路径同步**：`TextbookImportService.createSchema()` 已同步更新为新表结构，且在检测到旧库残留 `source_file` 索引时直接抛出异常提示先备份并执行迁移脚本。
 
-这次只整理文档，不运行 SQL，也不自动把历史 Markdown 转成块 JSON。
+上述脚本不会自动将历史 Markdown 转换为块 JSON，历史行的 `blocks_json` / `source_refs` 保持 `NULL`。
 
 ## 9. PostgreSQL 向量表与 Metadata
 
@@ -574,7 +581,375 @@ Metadata 键不是独立 PG 列。本文不新增 PG source_refs，也不引入�
 
 新来源回查只需 importId + chunkId 回表，lessonRecordId 从 MySQL JOIN 取得，不必为了来源额外增加 PG metadata 字段。
 
-## 10. 召回时用了哪些库、查询哪些字段
+## 10. 教材资源管理相关数据库详细改动说明
+
+在块 JSON RAG 链路之外，「教材资源管理」模块统一收口了 **教材 Agent 管理**、**教材内容管理**（思政 / 知识点 KP / 知识卡片 / 播客 / 单元图谱 / 全书知识图谱）、**内容审核记录** 以及独立全屏用户端（`/textbook-portal`）。该模块涉及 **MySQL 平台系统表数据改动** 与 **PostgreSQL 业务表及视图新建** 两部分。
+
+### 10.1 改动总览与双库架构分工
+
+```mermaid
+flowchart TB
+    subgraph FE["前端入口"]
+        M1["管理端：教材资源管理分组\n(教材Agent管理 / 教材内容管理 / 内容审核记录)"]
+        M2["独立全屏用户端：/textbook-portal\n(工作台 / 思政 / KP / 播客 / 卡片 / 2D·3D图谱 / 审核)"]
+    end
+
+    subgraph BE["后端控制器 (org.jeecg.modules.airag.textbook.content)"]
+        C1["TextbookContentController\n/airag/textbook/content/*"]
+        C2["TextbookGraphController\n/airag/textbook/graph/*"]
+        C3["TextbookReviewController\n/airag/textbook/review/*"]
+        PGC["TextbookPgClient\n复用 jeecg.ai-rag.embed-store.* JDBC"]
+    end
+
+    subgraph MYSQL["MySQL 主库 (jeecg-boot)"]
+        T_SYS["sys_permission / sys_role_permission / sys_dict_item\n菜单分组、权限授权、chatTextbook 字典"]
+        T_RAG["airag_textbook_*\nRAG 原文快照、章节分片、版本绑定、会话历史"]
+    end
+
+    subgraph PG["PostgreSQL 实例 (复用 jeecg_pgvector)"]
+        PG_VEC["动态向量表\n{base}_textbook_{modelKey12}_{dim}"]
+        PG_CONT["内容域 (3 张表)\ntextbook_books / content_documents / content_document_versions"]
+        PG_GRAPH["图谱协同域 (5 张表)\ngraph_entities / graph_relations / graph_meta / graph_ops / graph_snapshots"]
+        PG_REV["审核域 (3 张表 + 1 视图)\nreview_records / review_latest / review_notices / book_review_assignments"]
+    end
+
+    M1 --> T_SYS
+    M1 --> C1 & C2 & C3
+    M2 --> C1 & C2 & C3
+    C1 & C2 & C3 --> PGC
+    PGC --> PG_CONT & PG_GRAPH & PG_REV
+    style PG_CONT stroke:#c62828,color:#c62828
+    style PG_GRAPH stroke:#c62828,color:#c62828
+    style PG_REV stroke:#c62828,color:#c62828
+```
+
+| 数据库 | 对应脚本 | 改动性质 | 涉及对象 | 说明 |
+|---|---|---|---|---|
+| MySQL（业务主库） | `jeecg-boot/db/textbook-content-menu.sql` | 【新增 / 修改 / 删除数据】 | `sys_permission`、`sys_role_permission` | 新建「教材资源管理」一级目录，归并「教材Agent管理」，新增「教材内容管理」「内容审核记录」，移除旧用户端菜单项并授权 `admin` |
+| MySQL（业务主库） | `jeecg-boot/db/textbook-agent-menu.sql` | 【前置数据】 | `sys_dict_item`、`sys_permission` | 在 `ai_app_type` 新增 `chatTextbook`（教材配置），初始创建「教材Agent管理」菜单 |
+| MySQL（业务主库） | `jeecg-boot/db/textbook-block-json-migration.sql` | 【结构迁移】 | `airag_textbook_lesson/section/chunk/graph_link/source` | RAG 块 JSON 列新增、`data_hash -> source_ref` 重命名、暂存表唯一键替换（详见第 8.7 节） |
+| MySQL（业务主库） | `flyway/sql/mysql/V3.9.5_2__textbook_session_history.sql` | 【前置建表】 | `airag_textbook_session`、`airag_textbook_message` | 教材 AI 多轮问答会话与消息历史表（Flyway 默认关闭，需手动执行） |
+| PostgreSQL（`jeecg_pgvector`，`public` schema） | `jeecg-boot/db/textbook-content-pg-schema.sql` | <span style="color:#c62828">【新增 11 张表 + 1 视图】</span> | `textbook_books`、`content_documents`、`content_document_versions`、`graph_entities`、`graph_relations`、`graph_meta`、`graph_ops`、`graph_snapshots`、`review_records`、`review_latest`（VIEW）、`review_notices`、`book_review_assignments` | 复用现有 pgvector 实例，零新增中间件与数据源配置，承载内容管理、在线图谱协同编辑与审核流 |
+
+### 10.2 MySQL 改动：菜单分组、权限授权与前置数据
+
+#### 10.2.1 `textbook-content-menu.sql` 菜单与权限明细（幂等）
+
+脚本位于 `jeecg-boot/db/textbook-content-menu.sql`，使用 `SET NAMES utf8mb4`、`ON DUPLICATE KEY UPDATE` 与 `INSERT IGNORE`，支持重复执行。
+
+1. **`sys_permission` 改动明细：**
+
+| 菜单 ID | 操作 | `parent_id` | 菜单名称 | `url` / `component` | `menu_type` / `is_leaf` | `sort_no` | 图标与说明 |
+|---|---|---|---|---|---|---|---|
+| <span style="color:#c62828">`1900000000000000009`</span> | 【新增】 | `''`（一级目录） | 教材资源管理 | `/textbook` → `layouts/default/index` | `0` / `0` | `3.00` | `ant-design:book-twotone`；教材相关管理端页面统一分组 |
+| `1900000000000000002` | 【修改】 | 由 `1892553163993931777`（AI大模型）改为 `1900000000000000009` | 教材Agent管理 | `/super/airag/aitextbook/AiTextbookList` | `1` / `1` | 由 `6.00` 改为 `1.00` | 归入「教材资源管理」分组并恢复 `del_flag=0, status=1` |
+| <span style="color:#c62828">`1900000000000000010`</span> | 【新增】 | `1900000000000000009` | 教材内容管理 | `/super/airag/aitextbook/portal/TextbookContentAdmin` | `1` / `1` | `2.00` | `ant-design:cloud-upload-outlined`；思政/KP/播客/知识卡片/图谱上传与版本管理 |
+| <span style="color:#c62828">`1900000000000000012`</span> | 【新增】 | `1900000000000000009` | 内容审核记录 | `/super/airag/aitextbook/portal/TextbookReviewAdmin` | `1` / `1` | `3.00` | `ant-design:audit-outlined`；思政/KP/播客/知识卡片审核记录与复审通知 |
+| `1900000000000000011` | 【删除】 | — | （旧用户端后台菜单项） | — | — | — | 已迁移至独立全屏路由 `/textbook-portal`，不再挂在管理端侧边栏；同步删除对应 `sys_role_permission` |
+
+2. **`sys_role_permission` 改动明细：**
+
+| 记录 ID | 操作 | `role_id` | `permission_id` | 对应菜单 |
+|---|---|---|---|---|
+| <span style="color:#c62828">`1900000000000000109`</span> | 【新增】`INSERT IGNORE` | `f6817f48af4fb3af11b9e8bf182f618b`（admin） | `1900000000000000009` | 教材资源管理 |
+| <span style="color:#c62828">`1900000000000000110`</span> | 【新增】`INSERT IGNORE` | `f6817f48af4fb3af11b9e8bf182f618b`（admin） | `1900000000000000010` | 教材内容管理 |
+| <span style="color:#c62828">`1900000000000000112`</span> | 【新增】`INSERT IGNORE` | `f6817f48af4fb3af11b9e8bf182f618b`（admin） | `1900000000000000012` | 内容审核记录 |
+| （所有匹配行） | 【删除】 | 任意角色 | `1900000000000000011` | 清理已移除旧菜单的角色授权 |
+
+> 注意：脚本仅自动授予默认 `admin` 角色（`f6817f48af4fb3af11b9e8bf182f618b`）；其他业务角色（如审核员、内容编辑）需要在系统「角色管理」中按需勾选授权。
+
+#### 10.2.2 前置 `textbook-agent-menu.sql` 数据明细（非幂等）
+
+脚本位于 `jeecg-boot/db/textbook-agent-menu.sql`，需先于 `textbook-content-menu.sql` 执行（若库中尚未初始化）：
+
+- **`sys_dict_item`**：在现有 `ai_app_type` 字典（`dict_id = '1894701158027554818'`）下新增一条字典项（`id = '1900000000000000001'`，`item_text = '教材配置'`，`item_value = 'chatTextbook'`，`sort_order = 3`，`status = 1`），用于将教材 Agent 与普通 AI 应用区分开。
+- **`sys_permission`**：创建 `1900000000000000002`（`教材Agent管理`）；该脚本为纯 `INSERT`，重复执行会因主键冲突失败，需先检查是否已存在。
+
+### 10.3 PostgreSQL 改动：连接复用与建表策略
+
+教材内容管理、在线图谱编辑与审核流全部建在现有 PostgreSQL 实例的 `public` schema 下，脚本为 `jeecg-boot/db/textbook-content-pg-schema.sql`：
+
+- **连接复用**：`TextbookPgClient` 直接读取配置项 `jeecg.ai-rag.embed-store.{host,port,database,user,password}`（本地默认 `127.0.0.1:15432/jeecg_pgvector`），与 pgvector 向量存储共用同一个 PG 库，不新增数据库连接池或独立中间件。
+- **访问方式**：三个控制器（`TextbookContentController`、`TextbookGraphController`、`TextbookReviewController`）统一通过 `TextbookPgClient.withConnection()` / `inTransaction()` 使用原生 JDBC + `PreparedStatement` 操作 PG，事务内失败自动回滚。
+- **版本与扩展依赖**：使用了 PostgreSQL 13+ 内置函数 `gen_random_uuid()`（本地 `docker-compose.local.yml` 为 `pgvector/pgvector:pg16`）；不额外依赖 `pgcrypto` 或 `uuid-ossp`。
+- **幂等性**：整份脚本包裹在 `begin; ... commit;` 中，全部 DDL 采用 `IF NOT EXISTS`、`ADD COLUMN IF NOT EXISTS`、`DROP CONSTRAINT IF EXISTS` + `ADD CONSTRAINT`、`CREATE OR REPLACE VIEW`，支持安全重复执行。
+
+### 10.4 教材目录与课程衍生内容表（新增 3 张表）
+
+由 `TextbookContentController`（`/airag/textbook/content/*`）读写，替代前端早期静态硬编码文件，并提供版本化编辑与回滚能力。
+
+#### 10.4.1 <span style="color:#c62828">【新增】`public.textbook_books`</span>：教材目录与书籍级元数据
+
+替代前端硬编码的 `books.json`、`catalog.json`、`podcasts.json`。
+
+| 字段 | 类型 | 约束 / 默认值 | 含义与读写说明 |
+|---|---|---|---|
+| `book_id` | `text` | `PRIMARY KEY`, `CHECK (book_id <> '')` | 教材 ID（接口校验 `^[A-Za-z0-9_-]{1,64}$`） |
+| `title` | `text` | `NOT NULL DEFAULT ''` | 教材主标题（保存接口要求非空） |
+| `subtitle` | `text` | `NOT NULL DEFAULT ''` | 教材副标题 |
+| `description` | `text` | `NOT NULL DEFAULT ''` | 教材简介 |
+| `cover` | `text` | `NOT NULL DEFAULT ''` | 封面资源路径；`UPSERT` 时若新值为空串则保留原库封面 |
+| `author` | `text` | `NOT NULL DEFAULT ''` | 作者 / 编者 |
+| `category` | `text` | `NOT NULL DEFAULT ''` | 教材分类 |
+| `meta_json` | `jsonb` | `NOT NULL DEFAULT '{}'::jsonb` | 书籍扩展元信息 JSONB（保存时同步写入基础字段快照） |
+| `catalog_json` | `jsonb` | `NOT NULL DEFAULT '[]'::jsonb` | 教材目录树 JSONB；局部更新未传 `catalog` 时保留原值 |
+| `podcasts_json` | `jsonb` | `NOT NULL DEFAULT '[]'::jsonb` | 教材播客清单与音频元数据 JSONB；局部更新未传 `podcasts` 时保留原值 |
+| `enabled` | `boolean` | `NOT NULL DEFAULT true` | 是否启用展示 |
+| `updated_by` | `text` | 可空 | 最后修改人 ID（来自当前登录用户） |
+| `updated_at` | `timestamptz` | `NOT NULL DEFAULT now()` | 最后更新时间 |
+
+#### 10.4.2 <span style="color:#c62828">【新增】`public.content_documents`</span>：五类课程衍生内容当前版本
+
+统一承载思政、知识点、知识卡片、单元图谱与播客台词的最新生效版本。
+
+| 字段 | 类型 | 约束 / 默认值 | 含义与读写说明 |
+|---|---|---|---|
+| `book_id` | `text` | `NOT NULL`, `CHECK (book_id <> '')` | 所属教材 ID（联合主键第 1 列） |
+| `type` | `text` | `NOT NULL`, `CHECK (type IN ('kp','ideology','card','unitGraph','podcast'))` | 内容类型（联合主键第 2 列，约束名 `content_documents_type_check`） |
+| `doc_id` | `text` | `NOT NULL`, `CHECK (doc_id <> '')` | 文档标识，如课时/单元 ID（联合主键第 3 列，接口校验 `^[A-Za-z0-9_.-]{1,80}$`） |
+| `payload` | `jsonb` | `NOT NULL` | 文档内容包装对象，统一格式 `{"text": "<正文或格式化JSON>"}`；`card`/`unitGraph`/`podcast` 写入前做 JSON 校验并格式化 |
+| `status` | `text` | `NOT NULL DEFAULT 'approved'` | 文档状态标识 |
+| `rev` | `bigint` | `NOT NULL DEFAULT 1` | 乐观锁版本号；首次写入为 `1`，每次更新/回滚/恢复递增 `+1` |
+| `updated_by` | `text` | 可空 | 最后修改人 ID |
+| `updated_at` | `timestamptz` | `NOT NULL DEFAULT now()` | 最后修改时间 |
+| `deleted_at` | `timestamptz` | 可空 | 软删除时间戳；`NULL` 为有效，删除后再次保存同一主键会重置为 `NULL` |
+
+- **主键与索引**：
+  - `PRIMARY KEY (book_id, type, doc_id)`
+  - 部分索引 `content_documents_book_idx ON public.content_documents (book_id, type) WHERE deleted_at IS NULL`
+- **并发与版本机制**：
+  - 单份保存（`PUT /airag/textbook/content/file`）在事务内执行 `SELECT ... FOR UPDATE` 锁定目标行；若未传 `force=true` 且请求 `rev` 与当前 `rev` 不相等，直接返回业务码 `409`（`code: "CONFLICT"`）并附带 `currentRev` 与 `currentContent`，由前端决定刷新对比或强制覆盖。
+  - 管理员批量导入（`POST /airag/textbook/content/batch`，单次上限 2000 份）在单事务内以 `force=true` 写入并自动归档旧版本。
+
+#### 10.4.3 <span style="color:#c62828">【新增】`public.content_document_versions`</span>：课程内容历史版本归档
+
+| 字段 | 类型 | 约束 / 默认值 | 含义与读写说明 |
+|---|---|---|---|
+| `id` | `bigserial` | `PRIMARY KEY` | 自增归档记录 ID |
+| `book_id` | `text` | `NOT NULL` | 所属教材 ID |
+| `type` | `text` | `NOT NULL` | 内容类型 |
+| `doc_id` | `text` | `NOT NULL` | 文档 ID |
+| `rev` | `bigint` | `NOT NULL` | 被归档的历史版本号 |
+| `payload` | `jsonb` | `NOT NULL` | 该版本的 `{"text": "..."}` 快照 |
+| `actor_id` | `text` | 可空 | 触发归档（执行覆盖/删除）的操作人 ID |
+| `actor_name` | `text` | 可空 | 操作人姓名 |
+| `created_at` | `timestamptz` | `NOT NULL DEFAULT now()` | 归档时间 |
+
+- **约束与索引**：
+  - `UNIQUE (book_id, type, doc_id, rev)`（归档写入采用 `ON CONFLICT DO NOTHING` 防重）
+  - `content_document_versions_doc_idx ON public.content_document_versions (book_id, type, doc_id, rev DESC)`
+- **归档与回滚语义**：每次修改或逻辑删除 `content_documents` 前，同事务先把修改前的 `currentRev` 归档到此表；调用 `POST /airag/textbook/content/rollback` 时，读取指定历史 `rev` 正文，归档当前版本后以新版本号 `rev + 1` 写回主表，因此回滚本身不会抹掉历史，也可再次撤销。
+
+### 10.5 在线知识图谱协同编辑与快照表（新增 5 张表）
+
+由 `TextbookGraphController`（`/airag/textbook/graph/*`）读写，支撑 2D/3D 图谱浏览与在线编辑器（`editor.tpl`）的行级多人协同编辑。
+
+#### 10.5.1 <span style="color:#c62828">【新增】`public.graph_entities`</span>：图谱行级实体节点
+
+| 字段 | 类型 | 约束 / 默认值 | 含义与读写说明 |
+|---|---|---|---|
+| `book_id` | `text` | `NOT NULL`, `CHECK (book_id <> '')` | 所属教材 ID（联合主键第 1 列） |
+| `id` | `text` | `NOT NULL` | 实体节点 ID（联合主键第 2 列） |
+| `payload` | `jsonb` | `NOT NULL` | 实体完整属性 JSONB（持久化前剥离运行态 `_rev`/`_seq`） |
+| `unit_id` | `text` | 可空 | 冗余提取的单元 ID（兼容顶层 `unit_id` 及 `attributes` 中 `label='unitId'`） |
+| `lesson_id` | `text` | 可空 | 冗余提取的课时 ID（兼容顶层 `lesson_id` 及 `attributes` 中 `label='lessonId'`） |
+| `seq` | `double precision` | `NOT NULL DEFAULT 0` | 展示与加载顺序号 |
+| `rev` | `bigint` | `NOT NULL DEFAULT 1` | 行级乐观锁版本号，每次变更/软删 `+1` |
+| `updated_by` | `text` | 可空 | 最后修改人 ID |
+| `updated_at` | `timestamptz` | `NOT NULL DEFAULT now()` | 最后修改时间 |
+| `deleted_at` | `timestamptz` | 可空 | 墓碑软删除时间；软删实体时同事务级联软删其所有关联关系边 |
+
+- **主键与部分索引**：
+  - `PRIMARY KEY (book_id, id)`
+  - `graph_entities_book_idx ON public.graph_entities (book_id, seq) WHERE deleted_at IS NULL`
+  - `graph_entities_unit_idx ON public.graph_entities (book_id, unit_id) WHERE deleted_at IS NULL`
+
+#### 10.5.2 <span style="color:#c62828">【新增】`public.graph_relations`</span>：图谱行级边关系
+
+| 字段 | 类型 | 约束 / 默认值 | 含义与读写说明 |
+|---|---|---|---|
+| `book_id` | `text` | `NOT NULL`, `CHECK (book_id <> '')` | 所属教材 ID（联合主键第 1 列） |
+| `id` | `text` | `NOT NULL` | 关系边 ID（联合主键第 2 列） |
+| `payload` | `jsonb` | `NOT NULL` | 关系完整属性 JSONB |
+| `source_id` | `text` | `NOT NULL` | 起点实体 ID |
+| `target_id` | `text` | `NOT NULL` | 终点实体 ID |
+| `seq` | `double precision` | `NOT NULL DEFAULT 0` | 顺序号 |
+| `rev` | `bigint` | `NOT NULL DEFAULT 1` | 行级乐观锁版本号 |
+| `updated_by` | `text` | 可空 | 最后修改人 ID |
+| `updated_at` | `timestamptz` | `NOT NULL DEFAULT now()` | 最后修改时间 |
+| `deleted_at` | `timestamptz` | 可空 | 墓碑软删除时间 |
+
+- **主键与部分索引**：
+  - `PRIMARY KEY (book_id, id)`
+  - `graph_relations_book_idx ON public.graph_relations (book_id, seq) WHERE deleted_at IS NULL`
+  - `graph_relations_source_idx ON public.graph_relations (book_id, source_id) WHERE deleted_at IS NULL`
+  - `graph_relations_target_idx ON public.graph_relations (book_id, target_id) WHERE deleted_at IS NULL`
+
+#### 10.5.3 <span style="color:#c62828">【新增】`public.graph_meta`</span>：图谱文档级元信息与全局版本
+
+| 字段 | 类型 | 约束 / 默认值 | 含义与读写说明 |
+|---|---|---|---|
+| `book_id` | `text` | `PRIMARY KEY`, `CHECK (book_id <> '')` | 教材 ID（每本教材一行） |
+| `metadata` | `jsonb` | `NOT NULL DEFAULT '{}'::jsonb` | 全书图谱级元信息（如样式、分组或统计字段） |
+| `doc_version` | `bigint` | `NOT NULL DEFAULT 0` | 全书图谱单调递增版本号；每次协同保存、全量导入或快照恢复均 `+1` |
+| `updated_by` | `text` | 可空 | 最后修改人 ID |
+| `updated_at` | `timestamptz` | `NOT NULL DEFAULT now()` | 最后修改时间 |
+
+#### 10.5.4 <span style="color:#c62828">【新增】`public.graph_ops`</span>：图谱变更审计日志（只追加）
+
+| 字段 | 类型 | 约束 / 默认值 | 含义与读写说明 |
+|---|---|---|---|
+| `id` | `bigserial` | `PRIMARY KEY` | 自增操作日志 ID |
+| `book_id` | `text` | `NOT NULL` | 所属教材 ID |
+| `doc_version` | `bigint` | 可空 | 本次操作对应的 `graph_meta.doc_version` |
+| `op` | `jsonb` | `NOT NULL` | 变更明细（行级 `entity.upsert`/`entity.delete`/`relation.upsert`/`relation.delete`，或整图 `save`/`import`/`restore:<label>`） |
+| `actor_id` | `text` | 可空 | 操作人 ID |
+| `actor_name` | `text` | 可空 | 操作人姓名 |
+| `created_at` | `timestamptz` | `NOT NULL DEFAULT now()` | 操作时间 |
+
+- **索引**：`graph_ops_book_idx ON public.graph_ops (book_id, created_at DESC)`
+- **多人协同冲突回滚**：`POST /airag/textbook/graph/save` 传入 `ops` 数组时，逐条按 `WHERE book_id = ? AND id = ? AND rev = ? AND deleted_at IS NULL` 更新或软删；只要存在任意 1 条行级版本冲突，即汇总全部冲突条目并抛出异常回滚整笔事务，返回 `code=409`（`GRAPH_EDIT_CONFLICT`），确保不会出现“部分写入 + 脏审计日志”。
+
+#### 10.5.5 <span style="color:#c62828">【新增】`public.graph_snapshots`</span>：整书知识图谱命名快照
+
+| 字段 | 类型 | 约束 / 默认值 | 含义与读写说明 |
+|---|---|---|---|
+| `id` | `bigserial` | `PRIMARY KEY` | 自增快照 ID |
+| `book_id` | `text` | `NOT NULL`, `CHECK (book_id <> '')` | 所属教材 ID |
+| `label` | `text` | `NOT NULL`, `CHECK (label <> '')` | 快照标签；内置自动标签：`initial`（首次导入）、`pre-import`（重新导入前备份）、`pre-restore`（恢复前备份） |
+| `graph` | `jsonb` | `NOT NULL` | 整书图谱完整快照（含 `metadata`、`entities`、`relations`） |
+| `note` | `text` | 可空 | 快照备注说明 |
+| `created_by` | `text` | 可空 | 创建人 ID |
+| `created_at` | `timestamptz` | `NOT NULL DEFAULT now()` | 创建 / 覆盖时间 |
+
+- **约束与索引**：
+  - `UNIQUE (book_id, label)`（同标签通过 `ON CONFLICT (book_id, label) DO UPDATE` 覆盖更新）
+  - `graph_snapshots_book_idx ON public.graph_snapshots (book_id, created_at DESC)`
+
+### 10.6 内容审核流、复审通知与审核分工（新增 3 张表 + 1 个视图）
+
+由 `TextbookReviewController`（`/airag/textbook/review/*`）读写；审核记录与复审通知均遵循 **append-only（只追加、不覆盖修改）** 设计，所有历史天然构成审计轨迹。
+
+#### 10.6.1 <span style="color:#c62828">【新增】`public.review_records`</span>：审核记录表（只追加）
+
+| 字段 | 类型 | 约束 / 默认值 | 含义与读写说明 |
+|---|---|---|---|
+| `id` | `uuid` | `PRIMARY KEY DEFAULT gen_random_uuid()` | 审核记录 UUID |
+| `content_type` | `text` | `NOT NULL`, `CHECK (content_type IN ('card','podcast','ideology','kp'))` | 被审内容类型（约束名 `review_records_content_type_check`；不含 `unitGraph`） |
+| `review_level` | `text` | `NOT NULL`, `CHECK (review_level IN ('lesson','global'))` | 审核层级：课时级或全书全局级 |
+| `book_id` | `text` | `NOT NULL`, `CHECK (book_id <> '')` | 教材 ID |
+| `unit_id` | `text` | `NOT NULL DEFAULT ''` | 单元 ID（`lesson` 级必填，`global` 级必须为空串 `''`） |
+| `lesson_id` | `text` | `NOT NULL DEFAULT ''` | 课时 ID（`lesson` 级必填，`global` 级必须为空串 `''`） |
+| `content_id` | `text` | `NOT NULL`, `CHECK (content_id <> '')` | 被审内容对象 ID |
+| `content_title` | `text` | `NOT NULL`, `CHECK (content_title <> '')` | 被审内容标题快照 |
+| `content_version` | `text` | `NOT NULL DEFAULT ''` | 审核时对应的内容版本标识 |
+| `status` | `text` | `NOT NULL`, `CHECK (status IN ('approved','revision_required'))` | 审核结论：通过 / 退回修改 |
+| `comment` | `text` | `NOT NULL DEFAULT ''` | 审核评语 |
+| `suggestion` | `text` | `NOT NULL DEFAULT ''` | 修改建议（退回修改时必填） |
+| `reviewer_id` | `text` | `NOT NULL`, `CHECK (reviewer_id <> '')` | 审核人 ID |
+| `reviewer_name` | `text` | `NOT NULL DEFAULT ''` | 审核人姓名 |
+| `reviewer_tag` | `text` | `NOT NULL DEFAULT ''` | 审核人分工标签 |
+| `created_at` | `timestamptz` | `NOT NULL DEFAULT now()` | 审核提交时间 |
+
+- **表级 CHECK 约束**：
+  - `review_revision_needs_suggestion`：`CHECK (status <> 'revision_required' OR suggestion <> '')`（退回修改必须填写修改建议）。
+  - `review_level_targets`：`CHECK ((review_level = 'lesson' AND unit_id <> '' AND lesson_id <> '') OR (review_level = 'global' AND unit_id = '' AND lesson_id = ''))`（强制层级与单元/课时归属一致）。
+- **索引（5 个）**：
+  - `idx_review_target ON (book_id, content_type, review_level, content_id)`
+  - `idx_review_created ON (created_at DESC)`
+  - `idx_review_book_created ON (book_id, created_at DESC)`
+  - `idx_review_reviewer_created ON (reviewer_id, created_at DESC)`
+  - `idx_review_type_status ON (content_type, status, created_at DESC)`
+
+#### 10.6.2 <span style="color:#c62828">【新增视图】`public.review_latest`</span>：各对象最新审核结论视图
+
+通过 PostgreSQL 特有的 `SELECT DISTINCT ON` 实时聚合每条被审对象的最新一条审核记录，供课时角标、汇总条以及 `/airag/textbook/review/latest`、`/airag/textbook/review/summary` 查询：
+
+```sql
+CREATE OR REPLACE VIEW public.review_latest AS
+SELECT DISTINCT ON (book_id, content_type, review_level, content_id)
+       book_id, content_type, review_level, content_id,
+       content_title, content_version, status, comment, suggestion,
+       reviewer_id, reviewer_name, created_at, id,
+       unit_id, lesson_id, reviewer_tag
+FROM public.review_records
+ORDER BY book_id, content_type, review_level, content_id, created_at DESC;
+```
+
+#### 10.6.3 <span style="color:#c62828">【新增】`public.review_notices`</span>：复审通知表（只追加）
+
+当内容退回修改并由管理员修订完成后，发布复审通知提醒审核员复查。
+
+| 字段 | 类型 | 约束 / 默认值 | 含义与读写说明 |
+|---|---|---|---|
+| `id` | `uuid` | `PRIMARY KEY DEFAULT gen_random_uuid()` | 通知 UUID |
+| `book_id` | `text` | `NOT NULL`, `CHECK (book_id <> '')` | 教材 ID |
+| `content_type` | `text` | `NOT NULL`, `CHECK (content_type IN ('card','podcast','ideology','kp'))` | 内容类型（约束名 `review_notices_content_type_check`） |
+| `content_id` | `text` | `NOT NULL`, `CHECK (content_id <> '')` | 内容对象 ID |
+| `unit_id` | `text` | 可空 | 单元 ID |
+| `lesson_id` | `text` | 可空 | 课时 ID |
+| `kind` | `text` | `NOT NULL DEFAULT 'revised'`, `CHECK (kind IN ('revised'))` | 通知类型（当前固定为 `revised`） |
+| `message` | `text` | `NOT NULL`, `CHECK (message <> '' AND char_length(message) <= 500)` | 修订处理说明（必填且不超过 500 字符） |
+| `actor_id` | `text` | `NOT NULL`, `CHECK (actor_id <> '')` | 发布人 ID（仅管理员可发布） |
+| `actor_name` | `text` | 可空 | 发布人姓名 |
+| `resolved_record_id` | `uuid` | `REFERENCES public.review_records(id) ON DELETE SET NULL` | 关联的审核记录外键（记录删除时置空） |
+| `created_at` | `timestamptz` | `NOT NULL DEFAULT now()` | 发布时间 |
+
+- **索引（2 个）**：
+  - `review_notices_target_idx ON (book_id, content_type, content_id, created_at DESC)`
+  - `review_notices_book_created_idx ON (book_id, created_at DESC)`
+
+#### 10.6.4 <span style="color:#c62828">【新增】`public.book_review_assignments`</span>：审核与图谱编辑分工表
+
+| 字段 | 类型 | 约束 / 默认值 | 含义与读写说明 |
+|---|---|---|---|
+| `id` | `bigserial` | `PRIMARY KEY` | 自增分工 ID |
+| `book_id` | `text` | `NOT NULL`, `CHECK (book_id <> '')` | 教材 ID |
+| `tag` | `text` | `NOT NULL`, `CHECK (tag <> '')` | 人员 / 分组标签 |
+| `scope_type` | `text` | `NOT NULL DEFAULT 'book'`, `CHECK (scope_type IN ('book','unit','lesson'))` | 负责范围粒度：整书 / 单元 / 课时 |
+| `scope_id` | `text` | `NOT NULL DEFAULT ''` | 范围目标 ID；`scope_type = 'book'` 时固定为空串 `''` |
+| `role` | `text` | `NOT NULL DEFAULT 'reviewer'`, `CHECK (role IN ('reviewer','graph_editor'))` | 分工角色：内容审核员 / 图谱编辑员 |
+| `created_at` | `timestamptz` | `NOT NULL DEFAULT now()` | 创建时间 |
+
+- **约束与索引**：
+  - `UNIQUE (book_id, tag, scope_type, scope_id, role)`
+  - `book_review_assignments_tag_idx ON (tag, book_id)`
+  - `book_review_assignments_book_idx ON (book_id, role)`
+- **写入策略**：`PUT /airag/textbook/review/assignments` 在单事务内按 `(book_id, tag)` 执行 `DELETE` 后批量 `INSERT ... ON CONFLICT DO NOTHING` 全量覆盖。
+
+### 10.7 教材资源管理表与 RAG 表的边界区分（重点防混淆）
+
+这两组表服务于不同业务闭环，切勿混用或误认为重复建设：
+
+| 对比维度 | 教材 RAG 表（MySQL `airag_textbook_*` + PG 动态向量表） | 教材资源管理表（PG `public.*` 11 表 + 1 视图） |
+|---|---|---|
+| 核心用途 | 教材正文块 JSON 解析、向量检索、分片溯源与 AI 问答工具调用 | 教材目录维护、五类衍生内容在线编辑/版本回滚、图谱 2D/3D 在线协同、审核流 |
+| 教材标识列 | `textbook_id`（绑定到 `knowledge_id` 与版本 `import_id`） | `book_id`（直接作为业务分区键，不绑定 `knowledge_id`） |
+| 知识图谱表 | MySQL `airag_textbook_graph_entity/relation/link` + `import.graph_json`：按 `import_id` 冻结的检索快照，用于 `searchByGraph` 映射到章节 `section_id` | PG `graph_entities/relations/meta/ops/snapshots`：行级在线可编辑主库，支持多人协同乐观锁、变更审计与快照恢复 |
+| 正文存储 | `airag_textbook_lesson.blocks_json`（课时原始块 JSON，版本冻结） | `content_documents.payload`（思政/KP/卡片/播客/单元图谱衍生内容，行级乐观锁 + 历史版本表） |
+| 数据流向 | 当前未自动双向同步：在线图谱编辑结果如需进入 RAG 问答，需导出/提交对应图谱 JSON 并触发该教材 RAG 重建 | 独立读写 PG，直接服务后台「教材内容管理」「内容审核记录」及前端 `/textbook-portal` |
+
+### 10.8 数据库迁移与部署执行顺序及注意事项
+
+由于项目默认关闭 Flyway（`spring.flyway.enabled: false`），且 `docker-compose.local.yml` 当前仅自动挂载到 `06-textbook-agent-menu.sql`（未自动挂载块 JSON 迁移、教材资源管理菜单与 PG 内容建表脚本），新环境初始化或老环境升级需按以下顺序手动执行：
+
+1. **MySQL 业务主库（如 `jeecg-boot`）执行顺序**：
+   - （如尚未执行过前置脚本）执行 `jeecg-boot/jeecg-module-system/jeecg-system-start/src/main/resources/flyway/sql/mysql/V3.9.5_2__textbook_session_history.sql`（建会话与消息表）。
+   - （如尚未执行过前置脚本）检查 `sys_dict_item` / `sys_permission` 后执行 `jeecg-boot/db/textbook-agent-menu.sql`（非幂等）。
+   - （若老库已有 `airag_textbook_*` 表）备份后暂停上传构建，执行 `jeecg-boot/db/textbook-block-json-migration.sql`（幂等；如有历史异常 ID 或重复暂存会阻断并提示人工处理）。
+   - 执行 `jeecg-boot/db/textbook-content-menu.sql`（幂等，将「教材Agent管理」迁入「教材资源管理」并新增「教材内容管理」「内容审核记录」及 `admin` 授权）。
+2. **PostgreSQL 向量与内容库（如 `jeecg_pgvector`）执行命令**：
+   ```bash
+   psql -U postgres -d jeecg_pgvector -v ON_ERROR_STOP=1 -f jeecg-boot/db/textbook-content-pg-schema.sql
+   ```
+   - 确保目标实例为 **PostgreSQL 13+** 且与后端 `jeecg.ai-rag.embed-store.*` 指向同一个库。
+   - 脚本全部幂等，可重复执行；执行完成后可通过 `GET /airag/textbook/content/health`（无需登录，`@IgnoreAuth`）检查 PG 连通性。
+3. **上线后核查要点**：
+   - 管理端左侧菜单出现「教材资源管理」一级目录，下含「教材Agent管理」「教材内容管理」「内容审核记录」三项，且旧 `1900000000000000011` 菜单已移除。
+   - 非 `admin` 角色若需进入管理端或审核页面，需在系统「角色管理」补齐对应菜单授权。
+   - 若将历史静态数据迁移入库（如仓库中 `jeecg-boot/db/backups/aibook-cloud-pg-backup-20261126.json`），需在建表完成后通过管理端导入或专用导入脚本写入，切勿覆盖未备份的生产表。
+
+## 11. 召回时用了哪些库、查询哪些字段
 
 ```mermaid
 flowchart LR
@@ -679,7 +1054,7 @@ WHERE c.import_id = ? AND c.id = ?;
 
 同文去重只保留最高分那条的来源，不代表聚合了其他教材/课时全部同文来源。若产品要求展示所有同文出处，应另行扩展去重聚合契约。
 
-## 11. 召回后怎样找到原块和外部 ref
+## 12. 召回后怎样找到原块和外部 ref
 
 SourceRef 已经告诉前端/服务端“哪个块、块内哪一段”；不需要在召回 content 里找标记。
 
@@ -722,9 +1097,9 @@ UTF-16 范围是 Java/JavaScript 字符串下标，不是 UTF-8 字节数，也�
 
 **分片来源不等于模型回答逐句来源。**模型可能综合多个 Chunk，本方案确保检索片段可回查，不自动保证模型每个生成句子与某个块精确一一对应。
 
-## 12. 最后用什么包装、返回什么
+## 13. 最后用什么包装、返回什么
 
-### 12.1 服务层完整 Hit【修改】
+### 13.1 服务层完整 Hit【修改】
 
 现有 `Map<String,Object>` 包装可以保留，拟新增 lessonRecordId 和 sourceRefs；下面使用符号化内部 ID 示意，真实内部 ID 仍按现有生成规则：
 
@@ -752,7 +1127,7 @@ UTF-16 范围是 Java/JavaScript 字符串下标，不是 UTF-8 字节数，也�
 
 顶层 start/end 是 section.content 坐标，sourceRefs 内 start/end 是各自 block.text 坐标。示例 Chunk 长度为 34，其中两个换行没有块来源。
 
-### 12.2 给大模型：仍精简为三个字段【保留】
+### 13.2 给大模型：仍精简为三个字段【保留】
 
 `TextbookToolBuilder.compactHitForTool()` 继续只给：
 
@@ -766,7 +1141,7 @@ UTF-16 范围是 Java/JavaScript 字符串下标，不是 UTF-8 字节数，也�
 
 当前正文最长 1200 字符，超长截断。模型不需要 blockId/ref/sourceRefs 原始快照，也不必在输入里携带重复标记。sectionId 保留用于章节下钻。
 
-### 12.3 给前端：SSE 继续只带轻量标识【修改标识】
+### 13.3 给前端：SSE 继续只带轻量标识【修改标识】
 
 `POST /airag/textbook/chat` 由 `SseEmitter` 返回；事件类型仍是 session、intent、tool、message、done、error。
 
@@ -787,7 +1162,7 @@ UTF-16 范围是 Java/JavaScript 字符串下标，不是 UTF-8 字节数，也�
 
 这是 tool 事件中单个命中对象的示意，不是完整 SSE 事件包装。来源正文由详情按需拉取。
 
-### 12.4 给前端：详情使用 Jeecg Result【修改】
+### 13.4 给前端：详情使用 Jeecg Result【修改】
 
 当前 `GET /airag/textbook/chunk?knowledgeId=...&chunkId=...` 使用 `Result.OK(service.chunkDetail(chunkId))`。
 
@@ -800,7 +1175,7 @@ UTF-16 范围是 Java/JavaScript 字符串下标，不是 UTF-8 字节数，也�
 - 若要重建后点击旧聊天的来源，必须明确允许历史 COMPLETE 版本并保留对应 lesson/chunk 数据；只在 SSE 中增加 importId 并不足够。
 - 不设计新的“所有历史版本均可匿名访问”行为；现有入口的认证/租户边界需要在实施时审查，不能把归属 ID 当访问凭证。
 
-## 13. 实施时需要修改哪些文件
+## 14. 实施时需要修改哪些文件
 
 以下是**计划清单，不是本次已修改文件**：
 
@@ -827,7 +1202,7 @@ UTF-16 范围是 Java/JavaScript 字符串下标，不是 UTF-8 字节数，也�
 
 图谱表先保留不等于图谱逻辑无需变化。当前 matched 校验使用 `graph_link.data_hash <=> section.data_hash`：可以短期适配外部 ref，也可以后续把图谱输入升级为块 ID，但需处理重复 ref 和作用域，不能无条件把 blockId 填进 data_hash。
 
-## 14. 多教材的最小版本策略
+## 15. 多教材的最小版本策略
 
 **第一阶段继续教材级全量重建，不承诺 lesson/block 级增量向量更新。**
 
@@ -850,9 +1225,9 @@ UTF-16 范围是 Java/JavaScript 字符串下标，不是 UTF-8 字节数，也�
 
 这些属于多教材流程必要边界，不通过增加 blocks_json 字段自动获得。
 
-## 15. 验证项与仍需确认的边界
+## 16. 验证项与仍需确认的边界
 
-### 15.1 应进入现有测试体系的验证项
+### 16.1 应进入现有测试体系的验证项
 
 1. JSON meta 业务 ID 是字符串；未知 schema、非法 type、块 ID 重复、ordinal 冲突拒绝。
 2. 重排保留块 ID；规范化 JSON 保留数组顺序；换文件名不造成同 lesson 重复。
@@ -869,7 +1244,7 @@ UTF-16 范围是 Java/JavaScript 字符串下标，不是 UTF-8 字节数，也�
 13. 指定版本详情校验知识库和教材归属；历史来源回查使用正式 JSON 而非暂存。
 14. 图谱旧 data_hash 依赖与重复 ref 的 matched/ambiguous 行为有明确测试。
 
-### 15.2 尚需确认，不作为已经决定或实现的内容
+### 16.2 尚需确认，不作为已经决定或实现的内容
 
 - 图片、表格、列表等 Block 类型与可检索文本协议。
 - 教材目录入口、unit/lesson 顺序以及完整 lesson 清单。
@@ -881,10 +1256,14 @@ UTF-16 范围是 Java/JavaScript 字符串下标，不是 UTF-8 字节数，也�
 
 本次仅修改方案文档，没有执行上述业务测试，也没有实施任何 SQL 或 JSON 数据导入。
 
-## 16. 当前代码定位
+## 17. 当前代码定位
 
-路径为仓库相对路径，行号对应整理时版本；后续实施会移动：
+### 17.1 教材 RAG 块 JSON 与溯源链路
 
+路径为仓库相对路径，行号对应初稿整理时版本；后续实施会移动：
+
+- `jeecg-boot/db/textbook-block-json-migration.sql`：MySQL 教材块 JSON 幂等迁移脚本（新增 `blocks_json`/`source_refs`/`heading_block_id`、`data_hash -> source_ref` 重命名、`source_identity` 与 `knowledge_textbook` 索引）。
+- `jeecg-boot/jeecg-module-system/jeecg-system-start/src/main/resources/flyway/sql/mysql/V3.9.5_2__textbook_session_history.sql`：教材 AI 会话与消息历史表建表脚本（`airag_textbook_session` / `airag_textbook_message`）。
 - `jeecg-boot/jeecg-boot-module/jeecg-boot-module-airag/src/main/java/org/jeecg/modules/airag/textbook/TextbookSourceInput.java:1`：当前文件名 + Markdown 文本入口。
 - `jeecg-boot/jeecg-boot-module/jeecg-boot-module-airag/src/main/java/org/jeecg/modules/airag/textbook/TextbookSourceController.java:44`：上传教材入口，构建接口在同文件。
 - `jeecg-boot/jeecg-boot-module/jeecg-boot-module-airag/src/main/java/org/jeecg/modules/airag/textbook/TextbookParser.java:49`：parser-v3、1000/100 分片参数与 Markdown 结构。
@@ -898,15 +1277,44 @@ UTF-16 范围是 Java/JavaScript 字符串下标，不是 UTF-8 字节数，也�
 - `jeecg-boot/jeecg-boot-module/jeecg-boot-module-airag/src/main/java/org/jeecg/modules/airag/textbook/TextbookImportService.java:532`：向量召回、回表、排序去重。
 - `jeecg-boot/jeecg-boot-module/jeecg-boot-module-airag/src/main/java/org/jeecg/modules/airag/textbook/TextbookImportService.java:791`：当前仅活动版本的分片详情。
 - `jeecg-boot/jeecg-boot-module/jeecg-boot-module-airag/src/main/java/org/jeecg/modules/airag/textbook/TextbookImportService.java:830`：readHit JOIN 查询。
-- `jeecg-boot/jeecg-boot-module/jeecg-boot-module-airag/src/main/java/org/jeecg/modules/airag/textbook/TextbookImportService.java:859`：MySQL 建表定义，多个旧列为 NOT NULL。
-- `jeecg-boot/jeecg-boot-module/jeecg-boot-module-airag/src/main/java/org/jeecg/modules/airag/textbook/TextbookImportService.java:910`：PG 表名与 useIndex(false)。
-- `jeecg-boot/jeecg-boot-module/jeecg-boot-module-airag/src/main/java/org/jeecg/modules/airag/textbook/TextbookImportService.java:1008`：当前 source 按文件名暂存覆盖。
-- `jeecg-boot/jeecg-boot-module/jeecg-boot-module-airag/src/main/java/org/jeecg/modules/airag/textbook/TextbookImportService.java:1091`：当前全知识库取源、图谱必填、临时 .md 构建。
+- `jeecg-boot/jeecg-boot-module/jeecg-boot-module-airag/src/main/java/org/jeecg/modules/airag/textbook/TextbookImportService.java:1149`：MySQL `createSchema()` 建表定义及旧 `source_file` 索引阻断检查。
+- `jeecg-boot/jeecg-boot-module/jeecg-boot-module-airag/src/main/java/org/jeecg/modules/airag/textbook/TextbookImportService.java:1206`：PG 表名生成与 `useIndex(false)`。
 - `jeecg-boot/jeecg-boot-module/jeecg-boot-module-airag/src/main/java/org/jeecg/modules/airag/textbook/TextbookToolBuilder.java:352`：模型工具三个字段的精简包装。
 - `jeecg-boot/jeecg-boot-module/jeecg-boot-module-airag/src/main/java/org/jeecg/modules/airag/textbook/TextbookToolBuilder.java:375`：SSE 命中标识包装。
 - `jeecg-boot/jeecg-boot-module/jeecg-boot-module-airag/src/main/java/org/jeecg/modules/airag/textbook/TextbookChatController.java:47`：聊天 SseEmitter。
 - `jeecg-boot/jeecg-boot-module/jeecg-boot-module-airag/src/main/java/org/jeecg/modules/airag/textbook/TextbookChatController.java:62`：分片详情 Result.OK。
 
-## 17. 一句话总结
+### 17.2 教材资源管理数据库脚本与核心代码
 
-**每个 lesson 上传一份有序块 JSON，在现有 MySQL 保存版本化原始对象；直接按块生成干净章节与 Chunk，并把块内来源范围存到 chunk.source_refs；PG 只召回 chunkId，MySQL 回表取得正文与来源，必要时再查正式 lesson.blocks_json 找到原块和 ref。不生成 Markdown，不新建数据库，也不先拆 block 表。**
+- `jeecg-boot/db/textbook-agent-menu.sql`：MySQL 前置脚本，新增 `chatTextbook` 应用类型字典项与「教材Agent管理」菜单。
+- `jeecg-boot/db/textbook-content-menu.sql`：MySQL 幂等菜单脚本，创建「教材资源管理」一级分组、迁移「教材Agent管理」、新增「教材内容管理」「内容审核记录」、移除旧菜单 `1900000000000000011` 并授予 `admin` 权限。
+- `jeecg-boot/db/textbook-content-pg-schema.sql`：PostgreSQL 幂等建表脚本，在 `public` schema 创建 11 张表 + `review_latest` 视图及全部约束和索引。
+- `jeecg-boot/jeecg-boot-module/jeecg-boot-module-airag/src/main/java/org/jeecg/modules/airag/textbook/content/TextbookPgClient.java`：PG 连接器，复用 `jeecg.ai-rag.embed-store.*` 配置并提供事务封装与当前操作人解析。
+- `jeecg-boot/jeecg-boot-module/jeecg-boot-module-airag/src/main/java/org/jeecg/modules/airag/textbook/content/TextbookContentController.java`：教材元数据（`textbook_books`）与五类衍生内容（`content_documents` / `content_document_versions`）管理、乐观锁保存、批量导入与历史回滚接口。
+- `jeecg-boot/jeecg-boot-module/jeecg-boot-module-airag/src/main/java/org/jeecg/modules/airag/textbook/content/TextbookGraphController.java`：知识图谱行级协同读写（`graph_entities` / `graph_relations` / `graph_meta`）、变更审计（`graph_ops`）与整书快照恢复（`graph_snapshots`）接口。
+- `jeecg-boot/jeecg-boot-module/jeecg-boot-module-airag/src/main/java/org/jeecg/modules/airag/textbook/content/TextbookReviewController.java`：审核记录（`review_records` / `review_latest`）、复审通知（`review_notices`）与审核分工（`book_review_assignments`）接口。
+- `jeecgboot-vue3/src/views/super/airag/aitextbook/TextbookPortal.api.ts`：前端教材内容、图谱与审核 API 定义。
+- `jeecgboot-vue3/src/views/super/airag/aitextbook/portal/TextbookContentAdmin.vue` / `TextbookReviewAdmin.vue`：管理端「教材内容管理」「内容审核记录」页面。
+
+## 18. 一句话总结
+
+**教材 RAG 链路按 lesson 上传有序块 JSON 并在现有 MySQL 保存版本化原始快照（`blocks_json`）与分片来源（`source_refs`），PG 向量表只负责召回 `chunkId`；「教材资源管理」则在 MySQL 统一分组菜单权限，并复用同一 PostgreSQL 实例新建 11 张业务表与 1 个视图承载教材目录、五类衍生内容版本归档、知识图谱行级协同编辑与只追加审核流，零新增数据库中间件。**
+
+## 19. 数据库改动前后对照总表（修改前 vs 修改后）
+
+| 数据库 | 模块 | 表 / 视图 | 修改前 | 修改后 | 对应脚本 / 代码 |
+|---|---|---|---|---|---|
+| MySQL | 教材 RAG | `airag_textbook_source` | `textbook_id`/`unit_id`/`lesson_id` 可空；`content` 存 Markdown；按唯一键 `source_file(knowledge_id, category, filename)` 覆盖，无教材级查询索引 | `textbook_id NOT NULL`，`unit_id`/`lesson_id NOT NULL DEFAULT ''`（`graph` 归一化为空串）；`content` 存完整 lesson 块 JSON；删除 `source_file`，<span style="color:#c62828">新增唯一键 `source_identity(knowledge_id, category, textbook_id, unit_id, lesson_id)` 与索引 `knowledge_textbook(knowledge_id, textbook_id, category)`</span> | `textbook-block-json-migration.sql`、`TextbookImportService` |
+| MySQL | 教材 RAG | `airag_textbook_lesson` | 仅 `markdown LONGTEXT NOT NULL`，无块 JSON 字段 | `markdown` 改为 `LONGTEXT NULL`（兼容历史）；<span style="color:#c62828">新增 `blocks_json JSON NULL`</span> 保存正式版本完整 `{schemaVersion, meta, blocks}` | `textbook-block-json-migration.sql` |
+| MySQL | 教材 RAG | `airag_textbook_section` | 含 `data_hash VARCHAR(128)`；`start_offset`/`end_offset` 为 `INT NOT NULL`；无 `heading_block_id`；`content` 含 `{data-hash}` 标记 | `data_hash` 重命名为 `source_ref VARCHAR(128) NULL`；<span style="color:#c62828">新增 `heading_block_id VARCHAR(128) NULL`</span>；`start_offset`/`end_offset` 改为 `INT NULL`；`content` 存块组装的干净正文 | `textbook-block-json-migration.sql` |
+| MySQL | 教材 RAG | `airag_textbook_chunk` | 仅存分片正文与章节偏移，无独立分片来源字段 | <span style="color:#c62828">新增 `source_refs JSON NULL`</span> 保存有序 `{blockId, startOffset, endOffset}` 数组；`content` 存干净正文 | `textbook-block-json-migration.sql` |
+| MySQL | 教材 RAG | `airag_textbook_graph_link` | 章节映射引用列名为 `data_hash VARCHAR(128)` | `data_hash` 重命名为 `source_ref VARCHAR(128) NULL` | `textbook-block-json-migration.sql` |
+| MySQL | 教材 RAG | `airag_textbook_import` / `airag_textbook_binding` / `airag_textbook_graph_entity` / `airag_textbook_graph_relation` | 现有表结构 | 表结构保留不变（仅 `import.content_hash` 改为基于规范化块 JSON 与规则版本计算） | `TextbookImportService` |
+| MySQL | 教材资源管理 | `sys_dict_item` | `ai_app_type` 字典中无教材配置类型 | 新增字典项 `1900000000000000001`（`item_text='教材配置'`，`item_value='chatTextbook'`，`sort_order=3`） | `textbook-agent-menu.sql` |
+| MySQL | 教材资源管理 | `sys_permission` | 无「教材资源管理」一级目录；「教材Agent管理」（`...002`）挂在「AI大模型」下（`sort_no=6.00`）；无「教材内容管理」「内容审核记录」；存在旧菜单 `...011` | <span style="color:#c62828">新增一级目录 `...009`（教材资源管理）</span>；将 `...002`（教材Agent管理）迁入该分组（`sort_no=1.00`）；<span style="color:#c62828">新增二级菜单 `...010`（教材内容管理）与 `...012`（内容审核记录）</span>；删除旧菜单 `...011`（用户端独立至 `/textbook-portal`） | `textbook-content-menu.sql` |
+| MySQL | 教材资源管理 | `sys_role_permission` | `admin` 角色无上述新菜单授权，可能残留旧菜单 `...011` 授权 | 删除 `permission_id='1900000000000000011'` 授权；<span style="color:#c62828">为 `admin` 角色新增 `...109`/`...110`/`...112` 三条菜单授权</span> | `textbook-content-menu.sql` |
+| PostgreSQL | 教材 RAG | `{base}_textbook_{modelKey12}_{dimension}` | 仅存动态向量表（`embedding_id`/`embedding`/`text`/`metadata`），为 PG 实例中唯一教材类表 | 向量表结构保留不变；`metadata.startOffset/endOffset` 语义与干净章节坐标对齐 | `TextbookImportService` |
+| PostgreSQL | 教材资源管理 | <span style="color:#c62828">`public.textbook_books`</span> | 无表（教材目录、播客清单由前端 `books.json`/`catalog.json`/`podcasts.json` 静态硬编码） | <span style="color:#c62828">新增表</span>，主键 `book_id`，统一存储基础元数据及 `meta_json`/`catalog_json`/`podcasts_json`（`jsonb`） | `textbook-content-pg-schema.sql`、`TextbookContentController` |
+| PostgreSQL | 教材资源管理 | <span style="color:#c62828">`public.content_documents`、`public.content_document_versions`</span> | 无表（思政/KP/卡片/单元图谱/播客无统一库表存储、多人乐观锁与版本回滚） | <span style="color:#c62828">新增 2 张表</span>：当前生效表（联合主键 `(book_id, type, doc_id)`、`rev` 乐观锁、`deleted_at` 软删与部分索引）+ 历史归档表（修改/删除前自动存快照，支持版本对比与回滚） | `textbook-content-pg-schema.sql`、`TextbookContentController` |
+| PostgreSQL | 教材资源管理 | <span style="color:#c62828">`public.graph_entities`、`public.graph_relations`、`public.graph_meta`、`public.graph_ops`、`public.graph_snapshots`</span> | 无在线图谱协同表（仅有 MySQL 按 `import_id` 冻结的 RAG 检索图谱快照） | <span style="color:#c62828">新增 5 张表</span>：行级节点与关系表（`rev` 乐观锁、软删及删点级联删边）、文档级 `doc_version`、append-only 审计日志 `graph_ops`、整书命名快照 `graph_snapshots`（`initial`/`pre-import`/`pre-restore`） | `textbook-content-pg-schema.sql`、`TextbookGraphController` |
+| PostgreSQL | 教材资源管理 | <span style="color:#c62828">`public.review_records`、`public.review_latest`（视图）、`public.review_notices`、`public.book_review_assignments`</span> | 无内容审核流、复审通知与审核分工相关表及视图 | <span style="color:#c62828">新增 3 张表 + 1 个视图</span>：只追加审核记录表（含退回建议必填与层级归属 CHECK 约束）、最新审核结论视图（`DISTINCT ON`）、只追加复审通知表（外键引用 `review_records`）与分工表（`reviewer`/`graph_editor`） | `textbook-content-pg-schema.sql`、`TextbookReviewController` |
