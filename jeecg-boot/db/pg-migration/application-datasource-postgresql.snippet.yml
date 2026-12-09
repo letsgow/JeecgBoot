@@ -1,0 +1,63 @@
+# ============================================================================
+# JeecgBoot 切换到 PostgreSQL 主库的配置片段
+# ============================================================================
+#
+# 用法：
+#   1. 数据迁移完成、验证通过后，把下面 spring.datasource 段整体替换
+#      到 jeecg-module-system/jeecg-system-start/src/main/resources/application-dev.yml
+#   2. 同时把 spring.flyway 保持 enabled: false（当前本来就是关的）
+#   3. 重启后端
+#
+# 关键点说明：
+#   stringtype=unspecified
+#     PG 对类型极其严格。MyBatis 传 String 到 timestamp / int 列时，
+#     不加这个参数会报 "column is of type X but expression is of type character varying"。
+#     这是 PG 下必配项，不能省略。
+#
+#   currentSchema=public
+#     业务库是独立 database（jeecg_boot），默认 public 就够用。
+#     如需指定 schema，改成对应名字即可。
+#
+#   向量库配置（jeecg.ai-rag.embed-store）保持不动，
+#   它连的是另一个 database（jeecg_pgvector），两库互不影响。
+
+spring:
+  datasource:
+    druid:
+      stat-view-servlet:
+        enabled: true
+        loginUsername: admin
+        loginPassword: 123456
+        allow:
+      web-stat-filter:
+        enabled: true
+    dynamic:
+      druid:
+        # PG 下 validationQuery 用 SELECT 1，与原 MySQL 配置一致，无需修改
+        validationQuery: SELECT 1
+        testWhileIdle: true
+        testOnBorrow: false
+        testOnReturn: false
+        initial-size: 5
+        min-idle: 5
+        maxActive: 1000
+        maxWait: 60000
+        timeBetweenEvictionRunsMillis: 60000
+        minEvictableIdleTimeMillis: 300000
+        poolPreparedStatements: true
+        maxPoolPreparedStatementPerConnectionSize: 20
+        filters: stat,slf4j
+        wall:
+          # PG 下 wall 防火墙对语法较敏感，保留默认即可
+          selectWhereAlwayTrueCheck: false
+        stat:
+          merge-sql: false
+          slow-sql-millis: 5000
+      datasource:
+        master:
+          # ⚠️ 把 host / port / database / 账号密码换成你的实际值
+          # ⚠️ database=jeecg_boot 是新建的业务库，不是向量库 jeecg_pgvector
+          url: jdbc:postgresql://pgm-wz9f41sh9gtz7a0v7o.pg.rds.aliyuncs.com:5432/jeecg_boot?stringtype=unspecified&currentSchema=public&connectTimeout=10&socketTimeout=60
+          username: jeecg_pg
+          password: 请替换为实际密码
+          driver-class-name: org.postgresql.Driver

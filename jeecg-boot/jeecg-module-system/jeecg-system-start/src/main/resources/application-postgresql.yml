@@ -181,8 +181,9 @@ mybatis-plus:
     # 返回类型为Map,显示null对应的字段
     call-setters-on-nulls: true
 #jeecg专用配置
+# 积木报表 / 拖拽大屏 / Chat2BI 已移除，minidao 不再需要扫描这些包
 minidao:
-  base-package: org.jeecg.modules.jmreport.*,org.jeecg.modules.drag.*,org.jeecg.modules.chat2bi.*
+  base-package:
 jeecg:
   # AI集成
   ai-chat:
