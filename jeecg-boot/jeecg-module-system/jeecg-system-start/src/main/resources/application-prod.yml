@@ -150,10 +150,15 @@ spring:
           slow-sql-millis: 5000
       datasource:
         master:
-          url: jdbc:mysql://39.108.227.95:3306/jeecg-boot?characterEncoding=UTF-8&useUnicode=true&useSSL=false&tinyInt1isBit=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai
-          username: jeecg_boot
-          password: dfy1DyAPOhESK3ssV9E9q&
-          driver-class-name: com.mysql.cj.jdbc.Driver
+          url: jdbc:postgresql://39.108.97.75:5432/jeecg_boot?stringtype=unspecified&currentSchema=public&sslmode=prefer&connectTimeout=30&socketTimeout=180&tcpKeepAlive=true
+          username: fmai
+          password: 'Hus29&123N82'
+          driver-class-name: org.postgresql.Driver
+
+  #          url: jdbc:mysql://39.108.227.95:3306/jeecg-boot?characterEncoding=UTF-8&useUnicode=true&useSSL=false&tinyInt1isBit=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai
+#          username: jeecg_boot
+#          password: dfy1DyAPOhESK3ssV9E9q&
+#          driver-class-name: com.mysql.cj.jdbc.Driver
   #redis 配置
   data:
     redis:
