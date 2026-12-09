@@ -42,6 +42,12 @@ public final class TextbookImportService implements AutoCloseable {
     private final boolean readOnly;
     /** 连接已被显式关闭后不再自动重连，避免 close 之后又被工具悄悄打开。 */
     private volatile boolean closed;
+    /**
+     * 当前主库是否为 PostgreSQL。
+     * 教材导入的建表 DDL、锁函数和 upsert 语法在 MySQL 与 PG 之间不兼容，
+     * 这里在建立连接时探测一次，后续按方言走不同分支。
+     */
+    private volatile Boolean postgresDialect;
 
     public TextbookImportService(Map<String, Object> config, String knowledgeId) throws Exception {
         this(config, knowledgeId, false);
@@ -123,6 +129,86 @@ public final class TextbookImportService implements AutoCloseable {
         } catch (SQLException ignored) {
             // 关闭失败无需处理，连接即将被丢弃
         }
+    }
+
+    /**
+     * 判断当前主库是否为 PostgreSQL（按连接元数据探测一次后缓存）。
+     */
+    private boolean isPostgres() throws SQLException {
+        Boolean cached = postgresDialect;
+        if (cached != null) {
+            return cached;
+        }
+        String productName = connection().getMetaData().getDatabaseProductName();
+        boolean detected = productName != null && productName.toLowerCase(Locale.ROOT).contains("postgre");
+        postgresDialect = detected;
+        return detected;
+    }
+
+    /**
+     * 获取导入互斥锁。
+     *
+     * <p>MySQL 用 {@code GET_LOCK}，PG 用会话级咨询锁 {@code pg_try_advisory_lock}，
+     * 两者都是会话级、无需额外建表，能在进程崩溃时随连接断开自动释放。</p>
+     */
+    private void acquireLock() throws SQLException {
+        if (isPostgres()) {
+            long lockKey = lockNameHash();
+            try (PreparedStatement statement = connection().prepareStatement(
+                    "SELECT pg_try_advisory_lock(?)")) {
+                statement.setLong(1, lockKey);
+                try (ResultSet rows = statement.executeQuery()) {
+                    if (!rows.next() || !rows.getBoolean(1)) {
+                        throw new IllegalStateException("该知识库已有教材导入正在运行，请稍后重试");
+                    }
+                }
+            }
+            return;
+        }
+        if (scalar("SELECT GET_LOCK(?,0)", lockName) != 1) {
+            throw new IllegalStateException("该知识库已有教材导入正在运行，请稍后重试");
+        }
+    }
+
+    /**
+     * 释放导入互斥锁。MySQL 与 PG 的释放函数名不同，统一在这里分流。
+     */
+    private void releaseLock() throws SQLException {
+        if (isPostgres()) {
+            execute("SELECT pg_advisory_unlock(?)", lockNameHash());
+            return;
+        }
+        execute("SELECT RELEASE_LOCK(?)", lockName);
+    }
+
+    /** 把锁名字符串稳定映射为 PG 咨询锁需要的 64 位整数。 */
+    private long lockNameHash() {
+        long hash = 1125899906842597L;
+        for (int i = 0; i < lockName.length(); i++) {
+            hash = 31 * hash + lockName.charAt(i);
+        }
+        return hash;
+    }
+
+    /**
+     * 生成 upsert 的冲突更新子句。
+     *
+     * <p>MySQL 为 {@code ON DUPLICATE KEY UPDATE col=VALUES(col)}，
+     * PG 为 {@code ON CONFLICT (cols) DO UPDATE SET col=EXCLUDED.col}。</p>
+     */
+    private String upsertClause(String conflictColumns, String... updateColumns) throws SQLException {
+        if (isPostgres()) {
+            StringJoiner assignments = new StringJoiner(", ");
+            for (String column : updateColumns) {
+                assignments.add(column + "=EXCLUDED." + column);
+            }
+            return " ON CONFLICT (" + conflictColumns + ") DO UPDATE SET " + assignments;
+        }
+        StringJoiner assignments = new StringJoiner(", ");
+        for (String column : updateColumns) {
+            assignments.add(column + "=VALUES(" + column + ")");
+        }
+        return " ON DUPLICATE KEY UPDATE " + assignments;
     }
 
     private AiragModel loadModel(String embedId) throws SQLException {
@@ -222,7 +308,7 @@ public final class TextbookImportService implements AutoCloseable {
         try {
             return importBundleLocked(bundle);
         } finally {
-            execute("SELECT RELEASE_LOCK(?)", lockName);
+            releaseLock();
         }
     }
 
@@ -301,7 +387,7 @@ public final class TextbookImportService implements AutoCloseable {
                 connection().setAutoCommit(false);
                 execute("UPDATE airag_textbook_import SET state='COMPLETE' WHERE id=?", runId);
                 execute("INSERT INTO airag_textbook_binding (knowledge_id,textbook_id,active_import_id) VALUES (?,?,?)"
-                                + " ON DUPLICATE KEY UPDATE active_import_id=VALUES(active_import_id)",
+                                + upsertClause("knowledge_id,textbook_id", "active_import_id"),
                         knowledgeId, textbookId, runId);
                 connection().commit();
             } catch (Exception e) {
@@ -1146,7 +1232,19 @@ public final class TextbookImportService implements AutoCloseable {
                 && Character.isLowSurrogate(text.charAt(offset));
     }
 
+    /**
+     * 建教材导入相关的表。
+     *
+     * <p>这批表用原始 JDBC 建表，没有走 MyBatis，因此 DDL 必须自己区分方言：
+     * MySQL 用 {@code LONGTEXT / JSON / AUTO_INCREMENT / UNIQUE KEY}，
+     * PG 用 {@code text / jsonb / GENERATED BY DEFAULT AS IDENTITY / 独立的 UNIQUE 约束}。
+     * 表已存在时 {@code CREATE TABLE IF NOT EXISTS} 直接跳过，索引单独建。</p>
+     */
     private void createSchema() throws SQLException {
+        if (isPostgres()) {
+            createPostgresSchema();
+            return;
+        }
         String suffix = " ENGINE=InnoDB DEFAULT CHARSET=utf8mb4";
         List<String> definitions = List.of(
                 "airag_textbook_import (id VARCHAR(36) PRIMARY KEY,knowledge_id VARCHAR(32) NOT NULL,"
@@ -1181,17 +1279,100 @@ public final class TextbookImportService implements AutoCloseable {
                         + "UNIQUE KEY source_identity(knowledge_id,category,textbook_id,unit_id,lesson_id),"
                         + "KEY knowledge_category(knowledge_id,category),KEY knowledge_textbook(knowledge_id,textbook_id,category))");
         for (String definition : definitions) execute("CREATE TABLE IF NOT EXISTS " + definition + suffix);
-        if (scalar("SELECT COUNT(*) FROM information_schema.statistics WHERE table_schema=DATABASE()"
-                + " AND table_name='airag_textbook_source' AND index_name='source_file'") > 0) {
+        if (legacySourceFileIndexExists()) {
             throw new IllegalStateException("请先备份并执行 jeecg-boot/db/textbook-block-json-migration.sql，"
                     + "旧文件名唯一键不支持多教材业务身份覆盖");
         }
     }
 
-    private void acquireLock() throws SQLException {
-        if (scalar("SELECT GET_LOCK(?,0)", lockName) != 1) {
-            throw new IllegalStateException("该知识库已有教材导入正在运行，请稍后重试");
+    /**
+     * PostgreSQL 版本的教材表结构。
+     *
+     * <p>与 MySQL 版本的字段语义保持一致，仅替换方言写法：LONGTEXT→text、JSON→jsonb、
+     * AUTO_INCREMENT→IDENTITY、UNIQUE KEY/KEY→单独的约束与索引语句。</p>
+     */
+    private void createPostgresSchema() throws SQLException {
+        List<String> tableDefinitions = List.of(
+                "airag_textbook_import (id VARCHAR(36) PRIMARY KEY,knowledge_id VARCHAR(32) NOT NULL,"
+                        + "textbook_id VARCHAR(32) NOT NULL,tenant_id VARCHAR(32),content_hash CHAR(64) NOT NULL,"
+                        + "model_key CHAR(64) NOT NULL,vector_table VARCHAR(63) NOT NULL,dimension INT NOT NULL,"
+                        + "state VARCHAR(16) NOT NULL,graph_json TEXT NOT NULL,warnings_json TEXT NOT NULL,"
+                        + "created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP)",
+                "airag_textbook_binding (knowledge_id VARCHAR(32) NOT NULL,textbook_id VARCHAR(32) NOT NULL,"
+                        + "active_import_id VARCHAR(36) NOT NULL,PRIMARY KEY(knowledge_id,textbook_id))",
+                "airag_textbook_lesson (import_id VARCHAR(36) NOT NULL,id VARCHAR(36) NOT NULL,textbook_id VARCHAR(32) NOT NULL,"
+                        + "unit_id VARCHAR(32) NOT NULL,lesson_id VARCHAR(32) NOT NULL,filename VARCHAR(255) NOT NULL,"
+                        + "markdown TEXT NULL,blocks_json JSONB NULL,PRIMARY KEY(import_id,id))",
+                "airag_textbook_section (import_id VARCHAR(36) NOT NULL,id VARCHAR(36) NOT NULL,lesson_record_id VARCHAR(36) NOT NULL,"
+                        + "source_ref VARCHAR(128),heading_block_id VARCHAR(128),title TEXT NOT NULL,level INT NOT NULL,parent_id VARCHAR(36),ordinal INT NOT NULL,"
+                        + "start_offset INT NULL,end_offset INT NULL,content TEXT NOT NULL,title_path TEXT NOT NULL,"
+                        + "PRIMARY KEY(import_id,id))",
+                "airag_textbook_chunk (import_id VARCHAR(36) NOT NULL,id VARCHAR(36) NOT NULL,section_id VARCHAR(36) NOT NULL,"
+                        + "ordinal INT NOT NULL,start_offset INT NOT NULL,end_offset INT NOT NULL,content TEXT NOT NULL,source_refs JSONB NULL,"
+                        + "PRIMARY KEY(import_id,id))",
+                "airag_textbook_graph_entity (import_id VARCHAR(36) NOT NULL,id VARCHAR(128) NOT NULL,payload TEXT NOT NULL,"
+                        + "PRIMARY KEY(import_id,id))",
+                "airag_textbook_graph_relation (import_id VARCHAR(36) NOT NULL,id VARCHAR(128) NOT NULL,source_id VARCHAR(128),"
+                        + "target_id VARCHAR(128),payload TEXT NOT NULL,PRIMARY KEY(import_id,id))",
+                "airag_textbook_graph_link (id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,import_id VARCHAR(36) NOT NULL,"
+                        + "entity_id VARCHAR(128) NOT NULL,section_id VARCHAR(36),textbook_id VARCHAR(32),unit_id VARCHAR(32),"
+                        + "lesson_id VARCHAR(32),source_ref VARCHAR(128),status VARCHAR(24) NOT NULL)",
+                // 页面「教材 / 知识图谱」分类分开上传的暂存区：构建时才把两类合并成一次导入。
+                "airag_textbook_source (id VARCHAR(36) PRIMARY KEY,knowledge_id VARCHAR(32) NOT NULL,tenant_id VARCHAR(32),"
+                        + "category VARCHAR(16) NOT NULL,filename VARCHAR(255) NOT NULL,textbook_id VARCHAR(32) NOT NULL,"
+                        + "unit_id VARCHAR(32) NOT NULL DEFAULT '',lesson_id VARCHAR(32) NOT NULL DEFAULT '',content TEXT NOT NULL,create_by VARCHAR(32),"
+                        + "create_time TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP)");
+        for (String definition : tableDefinitions) {
+            execute("CREATE TABLE IF NOT EXISTS " + definition);
         }
+
+        // 唯一约束用约束形式声明，ON CONFLICT 依赖它做冲突判定
+        executeOnce("ALTER TABLE airag_textbook_lesson ADD CONSTRAINT lesson_identity"
+                + " UNIQUE(import_id,textbook_id,unit_id,lesson_id)");
+        executeOnce("ALTER TABLE airag_textbook_source ADD CONSTRAINT source_identity"
+                + " UNIQUE(knowledge_id,category,textbook_id,unit_id,lesson_id)");
+
+        // 普通索引
+        execute("CREATE INDEX IF NOT EXISTS knowledge_version ON airag_textbook_import(knowledge_id,textbook_id)");
+        execute("CREATE INDEX IF NOT EXISTS lesson_sections ON airag_textbook_section(import_id,lesson_record_id)");
+        execute("CREATE INDEX IF NOT EXISTS section_chunks ON airag_textbook_chunk(import_id,section_id)");
+        execute("CREATE INDEX IF NOT EXISTS import_links ON airag_textbook_graph_link(import_id)");
+        execute("CREATE INDEX IF NOT EXISTS knowledge_category ON airag_textbook_source(knowledge_id,category)");
+        execute("CREATE INDEX IF NOT EXISTS knowledge_textbook"
+                + " ON airag_textbook_source(knowledge_id,textbook_id,category)");
+    }
+
+    /**
+     * 执行一条"可重复执行"的结构变更：目标已存在时忽略重复错误。
+     *
+     * <p>PG 的 {@code ADD CONSTRAINT} 没有 IF NOT EXISTS，重复执行会抛 duplicate_object，
+     * 这里捕获该错误当作"已经加过"处理。</p>
+     */
+    private void executeOnce(String sql) throws SQLException {
+        try {
+            execute(sql);
+        } catch (SQLException error) {
+            String state = error.getSQLState();
+            if ("42710".equals(state) || "42P07".equals(state) || "42701".equals(state)) {
+                return;
+            }
+            throw error;
+        }
+    }
+
+    /**
+     * 判断旧版本遗留的 {@code source_file} 唯一键是否仍然存在。
+     *
+     * <p>MySQL 查 {@code information_schema.statistics}，PG 查 {@code pg_indexes}，
+     * 用于阻止用户在不清理旧唯一键的情况下直接导入（会导致多教材业务身份冲突）。</p>
+     */
+    private boolean legacySourceFileIndexExists() throws SQLException {
+        if (isPostgres()) {
+            return scalar("SELECT COUNT(*) FROM pg_indexes WHERE schemaname = ANY (current_schemas(false))"
+                    + " AND tablename='airag_textbook_source' AND indexname='source_file'") > 0;
+        }
+        return scalar("SELECT COUNT(*) FROM information_schema.statistics WHERE table_schema=DATABASE()"
+                + " AND table_name='airag_textbook_source' AND index_name='source_file'") > 0;
     }
 
     private String activeImport(String textbookId) throws SQLException {
@@ -1316,7 +1497,8 @@ public final class TextbookImportService implements AutoCloseable {
                 for (TextbookParser.Lesson lesson : lessons) {
                     execute("INSERT INTO airag_textbook_source (id,knowledge_id,tenant_id,category,filename,textbook_id,"
                                     + "unit_id,lesson_id,content,create_by) VALUES (?,?,?,?,?,?,?,?,?,?)"
-                                    + " ON DUPLICATE KEY UPDATE content=VALUES(content),filename=VALUES(filename),create_by=VALUES(create_by)",
+                                    + upsertClause("knowledge_id,category,textbook_id,unit_id,lesson_id",
+                                    "content", "filename", "create_by"),
                             UUID.randomUUID().toString(), knowledgeId, tenantId, SOURCE_CATEGORY_TEXTBOOK, lesson.filename(),
                             lesson.textbookId(), lesson.unitId(), lesson.lessonId(), lesson.blocksJson(), currentUser());
                 }
@@ -1329,7 +1511,7 @@ public final class TextbookImportService implements AutoCloseable {
             }
             return sourceRows(SOURCE_CATEGORY_TEXTBOOK, null, false);
         } finally {
-            execute("SELECT RELEASE_LOCK(?)", lockName);
+            releaseLock();
         }
     }
 
@@ -1362,13 +1544,14 @@ public final class TextbookImportService implements AutoCloseable {
         try {
             execute("INSERT INTO airag_textbook_source (id,knowledge_id,tenant_id,category,filename,textbook_id,"
                             + "unit_id,lesson_id,content,create_by) VALUES (?,?,?,?,?,?,?,?,?,?)"
-                            + " ON DUPLICATE KEY UPDATE content=VALUES(content),filename=VALUES(filename),create_by=VALUES(create_by)",
+                            + upsertClause("knowledge_id,category,textbook_id,unit_id,lesson_id",
+                            "content", "filename", "create_by"),
                     UUID.randomUUID().toString(), knowledgeId, tenantId, SOURCE_CATEGORY_GRAPH,
                     graphFilename, resolvedId, "", "", content, currentUser());
             List<Map<String, Object>> rows = sourceRows(SOURCE_CATEGORY_GRAPH, resolvedId, false);
             return rows.isEmpty() ? Map.of() : rows.get(0);
         } finally {
-            execute("SELECT RELEASE_LOCK(?)", lockName);
+            releaseLock();
         }
     }
 
@@ -1414,7 +1597,7 @@ public final class TextbookImportService implements AutoCloseable {
         try {
             execute("DELETE FROM airag_textbook_source WHERE knowledge_id=? AND id IN (" + placeholders + ")", args.toArray());
         } finally {
-            execute("SELECT RELEASE_LOCK(?)", lockName);
+            releaseLock();
         }
     }
 
@@ -1440,7 +1623,7 @@ public final class TextbookImportService implements AutoCloseable {
         try {
             execute(sql, args.toArray());
         } finally {
-            execute("SELECT RELEASE_LOCK(?)", lockName);
+            releaseLock();
         }
     }
 
@@ -1486,7 +1669,7 @@ public final class TextbookImportService implements AutoCloseable {
             }
             return importBundleLocked(bundle);
         } finally {
-            execute("SELECT RELEASE_LOCK(?)", lockName);
+            releaseLock();
         }
     }
 

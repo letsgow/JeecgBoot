@@ -24,32 +24,9 @@
             <groupId>org.jeecgframework</groupId>
             <artifactId>weixin4j</artifactId>
         </dependency>
-        <!-- 积木报表 -->
-        <dependency>
-            <groupId>org.jeecgframework.jimureport</groupId>
-            <artifactId>jimureport-spring-boot4-starter</artifactId>
-        </dependency>
-		<!-- 积木chat2bi -->
-		<dependency>
-			<groupId>org.jeecgframework.jimureport</groupId>
-			<artifactId>jimuchatbi-spring-boot4-starter</artifactId>
-			<version>1.0.0</version>
-		</dependency>
-        <!-- 积木报表 csv excel ES JSON mongodbSQL redis支持包
-        <dependency>
-            <groupId>org.jeecgframework.jimureport</groupId>
-			<artifactId>jimureport-nosql-starter3</artifactId>
-        </dependency>-->
-        <!-- 后台导出接口Echart图表支持包，按需引入 
-        <dependency>
-            <groupId>org.jeecgframework.jimureport</groupId>
-            <artifactId>jimureport-echarts-starter</artifactId>
-        </dependency>-->
-        <!-- 积木BI -->
-        <dependency>
-            <groupId>org.jeecgframework.jimureport</groupId>
-            <artifactId>jimubi-spring-boot4-starter</artifactId>
-        </dependency>
+        <!-- 积木报表 / 积木BI / Chat2BI 已随"首页看板、数据可视化、统计报表"模块一并移除。
+             若后续需要恢复大屏报表能力，取消注释并同步恢复
+             org.jeecg.config.jimureport.JimuReportTokenService 与 JimuDragExternalServiceImpl。-->
         <!-- AI大模型管理 -->
         <dependency>
             <groupId>org.jeecgframework.boot3</groupId>

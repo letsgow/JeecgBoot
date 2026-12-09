@@ -16,8 +16,20 @@
 - 前端组件示例、导航示例及其静态路由和专用 API
 - Online 表单、Online 报表、Online 图表、Online 代码生成页面与 `jeecg-online` 后端运行依赖
 - 网关路由管理页面和接口
+- 首页分析看板（`src/views/dashboard/Analysis`）与工作台（`src/views/dashboard/workbench`）
+- 统计报表与图表示例页面（`src/views/report`）
 
-数据可视化、JimuReport/JimuBI/Chat2BI、系统管理、系统监控、消息中心、租户、OpenAPI 和 AI 应用仍在首轮保留范围内。`@jeecg/aiflow` 是 AI 流程能力，不属于已删除的 Online 模块。
+系统管理、系统监控、消息中心、租户、OpenAPI 和 AI 应用仍在保留范围内。`@jeecg/aiflow` 是 AI 流程能力，不属于已删除的 Online 模块。
+
+### 第二轮清理（首页 / 可视化 / 报表）
+
+- 删除前端目录：`src/views/dashboard/Analysis`、`src/views/dashboard/workbench`、`src/views/report`
+- 删除静态路由模块：`src/router/routes/modules/dashboard.ts`
+- `PageEnum.BASE_HOME` 兜底首页由 `/dashboard/analysis` 改为 `/ai`；实际首页仍以后端 `sys_role_index_vue3` 配置为准
+- 保留 `src/views/dashboard/ai`（AI 助手），它被顶栏、标签栏和 `staticRouter.ts` 引用
+- 菜单清理脚本：`flyway/sql/mysql/V3.9.5_4__remove_visual_report_tenant_menus.sql`（按 URL/组件路径匹配，幂等）
+
+`jimureport` / `jimubi` 后端 starter 依赖本轮**未移除**。若确认不再需要可视化大屏能力，可在 `jeecg-system-biz/pom.xml` 中移除这两个依赖，并删除对应的菜单数据。
 
 ## 启动路径
 

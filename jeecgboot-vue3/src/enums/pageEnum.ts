@@ -1,8 +1,8 @@
 export enum PageEnum {
   // basic login path
   BASE_LOGIN = '/login',
-  // basic home path
-  BASE_HOME = '/dashboard/analysis',
+  // basic home path（默认首页指向 AI 助手；实际落点以后端 sys_role_index 配置的 homePath 为准）
+  BASE_HOME = '/ai',
   // error page path
   ERROR_PAGE = '/exception',
   // error log page path

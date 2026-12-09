@@ -54,12 +54,7 @@ public class ShiroConfig {
 		"/generic/**", "/view/userlist.html",
 		// 开源Demo大屏模板
 		"/bigscreen/template1/**", "/bigscreen/template2/**",
-		// 积木报表
-		"/jmreport/desreport_/**",
-		// 积木BI仪表盘、大屏
-		"/drag/favicon.ico", "/drag/lib/**", "/drag/list/**",
-		// Chat2BI
-        "/chat2bi/**", "/jimu/chat2bi/css/**", "/jimu/chat2bi/js/**","/jimu/chat2bi/libs/**", "/jimu/chat2bi/logo.png"
+		// 积木报表、积木BI、Chat2BI 的静态资源放行规则已随模块移除
 	};
 	//update-end---author:scott ---date:2026-08-24  for：【issues/9840】静态资源按目录放行，避免业务接口通过伪造文件后缀绕过JWT-----------
 
@@ -136,35 +131,12 @@ public class ShiroConfig {
 
         filterChainDefinitionMap.put("/sys/annountCement/show/**", "anon");
 
-        //Chat2BI分享页（页面自带独立登录）
-        filterChainDefinitionMap.put("/jimu/chat2bi/chat", "anon");
-
-        //积木报表排除
-        filterChainDefinitionMap.put("/jmreport/**", "anon");
-        
-        //积木BI大屏和仪表盘排除
-        filterChainDefinitionMap.put("/drag/view", "anon");
-        filterChainDefinitionMap.put("/drag/page/queryById", "anon");
-        filterChainDefinitionMap.put("/drag/page/addVisitsNumber", "anon");
-        filterChainDefinitionMap.put("/drag/page/queryTemplateList", "anon");
-        filterChainDefinitionMap.put("/drag/share/view/**", "anon");
-        filterChainDefinitionMap.put("/drag/onlDragDatasetHead/getAllChartData", "anon");
-        filterChainDefinitionMap.put("/drag/onlDragDatasetHead/getTotalData", "anon");
-        filterChainDefinitionMap.put("/drag/onlDragDatasetHead/getMapDataByCode", "anon");
-        filterChainDefinitionMap.put("/drag/onlDragDatasetHead/getTotalDataByCompId", "anon");
-        filterChainDefinitionMap.put("/drag/mock/json/**", "anon");
-        filterChainDefinitionMap.put("/drag/onlDragDatasetHead/getDictByCodes", "anon");
-        filterChainDefinitionMap.put("/drag/onlDragDatasetHead/queryAllById", "anon");
-        filterChainDefinitionMap.put("/jimubi/view", "anon");
-        filterChainDefinitionMap.put("/jimubi/share/view/**", "anon");
+        // 积木报表 / 积木BI / Chat2BI / 拖拽大屏 的匿名放行规则
+        // 已随"首页看板、数据可视化、统计报表"模块移除
 
         //websocket排除
         filterChainDefinitionMap.put("/websocket/**", "anon");//系统通知和公告
         filterChainDefinitionMap.put("/newsWebsocket/**", "anon");//CMS模块
-        //App vue3版本查询版本接口
-        filterChainDefinitionMap.put("/sys/version/app3version", "anon");
-        //仪表盘（按钮通信）
-        filterChainDefinitionMap.put("/dragChannelSocket/**","anon");
         //App vue3版本查询版本接口
         filterChainDefinitionMap.put("/sys/version/app3version", "anon");
 
@@ -226,15 +198,7 @@ public class ShiroConfig {
         registration.addUrlPatterns("/airag/textbook/chat");
         // 添加SSE接口的异步支持
         registration.addUrlPatterns("/airag/extData/evaluator/debug");
-        registration.addUrlPatterns("/drag/onlDragDatasetHead/generateChartSse");
-        registration.addUrlPatterns("/drag/onlDragDatasetHead/updateChartOptSse");
-        registration.addUrlPatterns("/drag/onlDragDatasetHead/generateSqlSse");
-        //大屏AI生成/修改/讨论 SSE 接口的异步支持
-        registration.addUrlPatterns("/drag/page/aiGenerateScreenSse");
-        registration.addUrlPatterns("/drag/page/aiModifyScreenSse");
-        registration.addUrlPatterns("/drag/page/aiDiscussScreenSse");
-        registration.addUrlPatterns("/jmreport/ai/assistant/*");
-        registration.addUrlPatterns("/jimu/chat2bi/table-meta/syncTables");
+        // 拖拽大屏 / 积木报表 / Chat2BI 的 SSE 异步路径已随模块移除
         //支持异步
         registration.setAsyncSupported(true);
         registration.setDispatcherTypes(DispatcherType.REQUEST, DispatcherType.ASYNC);
