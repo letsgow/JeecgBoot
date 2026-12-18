@@ -89,7 +89,7 @@ spring:
           # username: jeecg_boot
           # password: dfy1DyAPOhESK3ssV9E9q&
           # driver-class-name: com.mysql.cj.jdbc.Driver
-          url: jdbc:postgresql://39.108.97.75:5432/jeecg_clean?stringtype=unspecified&currentSchema=public&sslmode=prefer&connectTimeout=30&socketTimeout=180&tcpKeepAlive=true
+          url: jdbc:postgresql://39.108.97.75:5432/jeecg_boot?stringtype=unspecified&currentSchema=public&sslmode=prefer&connectTimeout=30&socketTimeout=180&tcpKeepAlive=true
           username: fmai
           password: 'Hus29&123N82'
           driver-class-name: org.postgresql.Driver
