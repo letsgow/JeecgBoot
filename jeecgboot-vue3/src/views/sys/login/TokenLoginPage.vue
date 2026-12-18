@@ -5,7 +5,7 @@
             <div class="app-loading-dots">
                 <span class="dot dot-spin"><i></i><i></i><i></i><i></i></span>
             </div>
-            <div class="app-loading-title">JeecgBoot 企业级低代码平台</div>
+            <div class="app-loading-title">JeecgBoot</div>
         </div>
     </div>
 </template>
@@ -15,7 +15,7 @@
   /**
    * 地址中携带token，跳转至此页面进行登录操作
    */
-  import { useRoute, useRouter } from 'vue-router';
+  import { useRoute } from 'vue-router';
   import { useMessage } from '/@/hooks/web/useMessage';
   import { useUserStore } from '/@/store/modules/user';
   import { useI18n } from '/@/hooks/web/useI18n';
@@ -24,7 +24,6 @@
     name: "TokenLogin",
     setup(){
       const route = useRoute();
-      let router = useRouter();
       const {createMessage, notification} = useMessage()
       const {t} = useI18n();
       const routeQuery:any = route.query;
@@ -37,8 +36,7 @@
         createMessage.warning('token无效')
       }
       const userStore = useUserStore();
-      userStore.ThirdLogin({ token, thirdType:'email', goHome: false }).then(res => {
-        console.log("res====>doThirdLogin",res)
+      userStore.ThirdLogin({ token, thirdType: 'email' }).then(res => {
         if(res && res.userInfo){
           requestSuccess(res)
         }else{
@@ -55,32 +53,11 @@
       }
       
       function requestSuccess(res){
-        let info = routeQuery.info;
-        if(info){
-          let query = JSON.parse(info);
-          
-          // 代码逻辑说明: QQYUN-4882【简流】节点消息通知 邮箱 点击办理跳到了应用首页
-          let path = '';
-          if(query.isLowApp === 1){
-            path = '/myapps/personalOffice/myTodo'
-          }else{
-            let taskId = query.taskId;
-            path = '/task/handle/' + taskId
-          }
-          
-          router.replace({ path, query });
-          notification.success({
-            message: t('sys.login.loginSuccessTitle'),
-            description: `${t('sys.login.loginSuccessDesc')}: ${res.userInfo.realname}`,
-            duration: 3,
-          });
-        }else{
-          notification.error({
-            message: '参数失效',
-            description: "页面跳转参数丢失，请查看日志",
-            duration: 4,
-          });
-        }
+        notification.success({
+          message: t('sys.login.loginSuccessTitle'),
+          description: `${t('sys.login.loginSuccessDesc')}: ${res.userInfo.realname}`,
+          duration: 3,
+        });
       }
     }
   }

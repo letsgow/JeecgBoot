@@ -15,18 +15,12 @@
             <groupId>org.jeecgframework.boot3</groupId>
             <artifactId>jeecg-system-local-api</artifactId>
         </dependency>
-        <dependency>
-            <groupId>org.hibernate</groupId>
-            <artifactId>hibernate-core</artifactId>
-        </dependency>
         <!-- 企业微信/钉钉 api -->
         <dependency>
             <groupId>org.jeecgframework</groupId>
             <artifactId>weixin4j</artifactId>
         </dependency>
-        <!-- 积木报表 / 积木BI / Chat2BI 已随"首页看板、数据可视化、统计报表"模块一并移除。
-             若后续需要恢复大屏报表能力，取消注释并同步恢复
-             org.jeecg.config.jimureport.JimuReportTokenService 与 JimuDragExternalServiceImpl。-->
+
         <!-- AI大模型管理 -->
         <dependency>
             <groupId>org.jeecgframework.boot3</groupId>

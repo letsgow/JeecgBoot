@@ -85,10 +85,6 @@ const setting: ProjectConfig = {
     useLockPage: false,
     // 显示全屏按钮
     showFullScreen: false,
-    // 显示官网按钮
-    showDoc: false,
-    // 显示消息中心按钮
-    showNotice: true,
     // 显示菜单搜索按钮
     showSearch: true,
   },
@@ -182,9 +178,6 @@ const setting: ProjectConfig = {
 
   // 显示面包屑图标
   showBreadCrumbIcon: true,
-
-  // 是否使用全局错误捕获
-  useErrorHandle: false,
 
   // 是否开启回到顶部
   useOpenBackTop: true,

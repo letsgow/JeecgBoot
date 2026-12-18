@@ -15,20 +15,13 @@ enum Api {
   recycleBinList = '/sys/user/recycleBin',
   putRecycleBin = '/sys/user/putRecycleBin',
   deleteRecycleBin = '/sys/user/deleteRecycleBin',
-  allRolesList = '/sys/role/queryall',
   allRolesListNoByTenant = '/sys/role/queryallNoByTenant',
-  allTenantList = '/sys/tenant/queryList',
-  allPostList = '/sys/position/list',
   userDepartList = '/sys/user/userDepartList',
   changePassword = '/sys/user/changePassword',
   frozenBatch = '/sys/user/frozenBatch',
-  getUserAgent = '/sys/sysUserAgent/queryByUserName',
-  userQuitAgent = '/sys/user/userQuitAgent',
   getQuitList = '/sys/user/getQuitList',
   putCancelQuit = '/sys/user/putCancelQuit',
   resetPassword = '/sys/user/resetPassword',
-  updateUserTenantStatus='/sys/tenant/updateUserTenantStatus',
-  getUserTenantPageList='/sys/tenant/getUserTenantPageList',
   getDepPostIdByDepId = '/sys/sysDepart/getDepPostIdByDepId',
 }
 /**
@@ -129,33 +122,14 @@ export const duplicateCheckDelay = (params) => {
   });
 };
 /**
- * 获取全部角色（租户隔离）
- * @param params
- */
-export const getAllRolesList = (params) => defHttp.get({ url: Api.allRolesList, params });
-/**
  * 获取全部角色（不租户隔离）
  * @param params
  */
 export const getAllRolesListNoByTenant = (params) => defHttp.get({ url: Api.allRolesListNoByTenant, params });
 /**
- * 获取全部租户
- */
-export const getAllTenantList = (params) => defHttp.get({ url: Api.allTenantList, params });
-/**
  * 获取指定用户负责部门
  */
 export const getUserDepartList = (params) => defHttp.get({ url: Api.userDepartList, params }, { successMessageMode: 'none' });
-/**
- * 获取全部职务
- */
-export const getAllPostList = (params) => {
-  return new Promise((resolve) => {
-    defHttp.get({ url: Api.allPostList, params }).then((res) => {
-      resolve(res.records);
-    });
-  });
-};
 /**
  * 回收站列表
  * @param params
@@ -222,21 +196,6 @@ export const putCancelQuit = (params, handleSuccess) => {
   return defHttp.put({ url: Api.putCancelQuit, params }, { joinParamsToUrl: true }).then(() => {
     handleSuccess();
   });
-};
-
-/**
- * 待审批获取列表数据
- */
-export const getUserTenantPageList = (params) => {
-  return defHttp.get({ url: Api.getUserTenantPageList, params });
-};
-
-/**
- * 更新租户状态
- * @param params
- */
-export const updateUserTenantStatus = (params) => {
-  return defHttp.put({ url: Api.updateUserTenantStatus, params }, { joinParamsToUrl: true, isTransformResponse: false });
 };
 
 /**

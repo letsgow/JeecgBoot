@@ -108,7 +108,7 @@ public class JeecgBootExceptionHandler {
 
 	/**
 	 * 处理静态资源不存在异常（Spring Boot 3.2+）
-	 * Source Map、WebSocket路径被当作静态资源请求时会触发此异常，降级为debug日志避免刷屏
+	 * Source Map路径被当作静态资源请求时会触发此异常，降级为debug日志避免刷屏
 	 */
 	@ExceptionHandler(NoResourceFoundException.class)
 	public Result<?> handleNoResourceFoundException(NoResourceFoundException e, HttpServletRequest request) {
@@ -116,9 +116,6 @@ public class JeecgBootExceptionHandler {
 		// Source Map仅用于浏览器调试，缺失不影响业务功能，降级为debug日志
 		if (uri.endsWith(".map")) {
 			log.debug("Source Map资源不存在: {}", uri);
-		} else if (uri.contains("Socket/") || uri.contains("websocket/") || uri.contains("Websocket/")) {
-			// WebSocket路径的非upgrade请求，降级为debug日志
-			log.debug("WebSocket路径被当作静态资源请求: {}", uri);
 		} else {
 			log.error(e.getMessage(), e);
 			addSysLog(e);

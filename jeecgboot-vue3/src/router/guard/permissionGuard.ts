@@ -19,7 +19,6 @@ const LOGIN_PATH = PageEnum.BASE_LOGIN;
 const OAUTH2_LOGIN_PAGE_PATH = PageEnum.OAUTH2_LOGIN_PAGE_PATH;
 
 //分享免登录路由
-const SYS_FILES_PATH = PageEnum.SYS_FILES_PATH;
 
 // 邮件中的跳转地址,对应此路由,携带token免登录直接去办理页面
 const TOKEN_LOGIN = PageEnum.TOKEN_LOGIN;
@@ -27,7 +26,7 @@ const TOKEN_LOGIN = PageEnum.TOKEN_LOGIN;
 const ROOT_PATH = RootRoute.path;
 
 // 代码逻辑说明: [VUEN-2472]分享免登录------------
-const whitePathList: PageEnum[] = [LOGIN_PATH, OAUTH2_LOGIN_PAGE_PATH,SYS_FILES_PATH, TOKEN_LOGIN ];
+const whitePathList: PageEnum[] = [LOGIN_PATH, OAUTH2_LOGIN_PAGE_PATH, TOKEN_LOGIN ];
 
 export function createPermissionGuard(router: Router) {
   const userStore = useUserStoreWithOut();

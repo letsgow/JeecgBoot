@@ -27,8 +27,19 @@
 | `01_schema.sql` | 由官方脚本转换出的 **143 张表** PG 建表语句（主键也会在 PG 中产生索引） |
 | `02_extra_tables.sql` | 额外的 **5 张自定义表**（有 SQL 脚本记录的） |
 | `03_textbook_runtime_tables.sql` | **9 张教材运行时表**（代码自动建的，SQL 脚本里没有） |
+| `../textbook-content-pg-schema.sql` | **11 张教材内容/图谱/审核表** + `review_latest` 视图（建在业务库） |
+| `04_move_textbook_content.sh` | 把这 11 张表从向量库搬到业务库的导出/导入/核对脚本 |
 | `export_data.py` | 从现有 MySQL 导出业务数据（COPY 格式） |
 | `application-datasource-postgresql.snippet.yml` | 切换数据源用的配置片段 |
+
+### 教材内容表已从向量库迁到业务库
+
+`textbook_books`、`content_documents`、`content_document_versions`、`graph_*`（5 张）、
+`review_records`、`review_notices`、`book_review_assignments` 原先和向量表一起建在
+`jeecg_pgvector`。它们属于业务数据，现已改为落在业务库（`jeecg_clean`），代码侧
+`TextbookPgClient` 走 Spring 主数据源访问。迁移完成后向量库只剩 `embeddings` 系列表。
+
+搬库步骤见 `04_move_textbook_content.sh` 文件头：export → schema → import → verify → drop。
 
 ### 建表脚本分三个文件的原因
 

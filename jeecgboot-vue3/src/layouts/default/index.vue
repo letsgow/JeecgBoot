@@ -4,7 +4,7 @@
     <LayoutHeader fixed v-if="getShowFullHeaderRef" />
     <Layout :class="[layoutClass]">
       <LayoutSideBar v-if="getShowSidebar || getIsMobile" />
-      <Layout :class="layoutMainClass">
+      <Layout :class="`${prefixCls}-main`">
         <LayoutMultipleHeader />
         <LayoutContent />
         <LayoutFooter />
@@ -29,7 +29,6 @@
   import { useLockPage } from '/@/hooks/web/useLockPage';
 
   import { useAppInject } from '/@/hooks/web/useAppInject';
-  import { useGlobSetting } from '/@/hooks/setting';
 
   export default defineComponent({
     name: 'DefaultLayout',
@@ -47,8 +46,6 @@
       const { getIsMobile } = useAppInject();
       const { getShowFullHeaderRef } = useHeaderSetting();
       const { getShowSidebar, getIsMixSidebar, getShowMenu, getMenuType } = useMenuSetting();
-      const glob = useGlobSetting();
-      const { isQiankunMicro } = glob;
 
       // Create a lock screen monitor
       const lockEvents = useLockPage();
@@ -69,26 +66,14 @@
         return cls;
       });
 
-      const layoutMainClass = computed(() => {
-        let cls: string[] = [`${prefixCls}-main`];
-
-        // 【JEECG作为乾坤子应用】
-        if (unref(isQiankunMicro)) {
-          cls.push(`${prefixCls}-main--qiankun-micro`);
-        }
-        return cls;
-      });
-
       return {
         getShowFullHeaderRef,
         getShowSidebar,
         prefixCls,
         getIsMobile,
         getIsMixSidebar,
-        isQiankunMicro,
         layoutBoxClass,
         layoutClass,
-        layoutMainClass,
         lockEvents
       };
     },
@@ -105,7 +90,6 @@
     flex-direction: column;
 
     &--menu {
-      // 【JEECG作为乾坤子应用】
       &-mix-sidebar {
 
         .@{namespace}-layout-mix-sider {
@@ -118,7 +102,6 @@
         }
       }
 
-      // 【JEECG作为乾坤子应用】
       &-mix {
         .@{namespace}-multiple-tabs {
           margin-top: 0 !important;
@@ -134,15 +117,6 @@
       width: 100%;
       // 代码逻辑说明:【issues/8709】LayoutContent样式多出1px
       // margin-left: 1px;
-
-      // 【JEECG作为乾坤子应用】根 Layout 作为 absolute 定位的参照容器
-      &--qiankun-micro {
-        position: relative;
-
-        .@{namespace}-multiple-tabs {
-          margin-top: 60px;
-        }
-      }
 
     }
   }

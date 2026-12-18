@@ -88,6 +88,21 @@ OPTIONAL_TABLES = [
     "airag_textbook_graph_relation",
     "airag_textbook_graph_link",
     "airag_textbook_source",
+    # 教材内容 / 图谱 / 审核（原建在向量库 jeecg_pgvector，已迁到业务库）
+    # 建表脚本见 db/textbook-content-pg-schema.sql；来源库是 PG 的 jeecg_pgvector，
+    # 不在 MySQL 里，export_data.py（连 MySQL）跳过它们，由 04_textbook_content_data.sh 单独搬。
+    # 以下仅作登记，便于核对迁移范围，实际导出由该脚本负责。
+    # "textbook_books",
+    # "content_documents",
+    # "content_document_versions",
+    # "graph_entities",
+    # "graph_relations",
+    # "graph_meta",
+    # "graph_ops",
+    # "graph_snapshots",
+    # "review_records",
+    # "review_notices",
+    # "book_review_assignments",
     "oss_file",
     "sys_announcement",
     "sys_announcement_send",

@@ -53,8 +53,7 @@
   import { ref, computed, watch, unref } from 'vue';
   import { Avatar } from 'ant-design-vue';
   import { BasicModal } from '/@/components/Modal';
-  import { getUserDeparts, selectDepart } from '/@/views/system/depart/depart.api';
-  import { getUserTenants } from '/@/views/system/tenant/tenant.api';
+  import { getUserDeparts, selectDepart, getUserTenants } from '/@/api/common/api';
   import { useMessage } from '/@/hooks/web/useMessage';
   import { useUserStore } from '/@/store/modules/user';
 

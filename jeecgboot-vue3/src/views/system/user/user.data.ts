@@ -244,21 +244,11 @@ export const formSchema: FormSchema[] = [
     component: 'Input',
     dynamicRules: ({ model, schema }) => rules.duplicateCheckRule('sys_user', 'work_no', model, schema, false),
   },
-/*  {
-    label: '职务',
-    field: 'post',
-    required: false,
-    component: 'JSelectPosition',
-    componentProps: {
-      labelKey: 'name',
-    },
-  },*/
   {
     label: '职务',
     field: 'positionType',
     required: false,
     component: 'JDictSelectTag',
-    helpMessage: '此职务为字典项，非职务等级，无法用于流程审批',
     componentProps: {
       dictCode: "user_position",
       mode: 'multiple',
@@ -326,6 +316,7 @@ export const formSchema: FormSchema[] = [
   {
     label: '主岗位',
     field: 'mainDepPostId',
+    defaultValue: '',
     component: 'JSelectDepartPost',
     componentProps: {
       rowKey: 'id',
@@ -484,17 +475,6 @@ export const formSchema: FormSchema[] = [
     rules: [{ pattern: /^0\d{2,3}-[1-9]\d{6,7}$/, message: '请输入正确的座机号码' }],
   },
   {
-    label: '工作流引擎',
-    field: 'activitiSync',
-    defaultValue: 1,
-    component: 'JDictSelectTag',
-    componentProps: {
-      dictCode: 'activiti_sync',
-      type: 'radio',
-      stringToNumber: true,
-    },
-  },
-  {
     label: '隐藏联系方式',
     field: 'izHideContact',
     defaultValue: '0',
@@ -537,78 +517,6 @@ export const formPasswordSchema: FormSchema[] = [
     field: 'confirmPassword',
     component: 'InputPassword',
     dynamicRules: ({ values }) => rules.confirmPassword(values, true),
-  },
-];
-
-
-//租户用户列表
-export const userTenantColumns: BasicColumn[] = [
-  {
-    title: '用户账号',
-    dataIndex: 'username',
-    width: 120,
-  },
-  {
-    title: '用户姓名',
-    dataIndex: 'realname',
-    width: 100,
-  },
-  {
-    title: '头像',
-    dataIndex: 'avatar',
-    width: 120,
-    customRender: render.renderAvatar,
-  },
-  {
-    title: '手机号',
-    dataIndex: 'phone',
-    width: 100,
-  },
-  {
-    title: '部门',
-    width: 150,
-    dataIndex: 'orgCodeTxt',
-  },
-  {
-    title: '状态',
-    dataIndex: 'status',
-    width: 80,
-    customRender: ({ text }) => {
-      if (text === '1') {
-        return '正常';
-      } else if (text === '3') {
-        return '审批中';
-      } else {
-        return '已拒绝';
-      }
-    },
-  },
-];
-
-//用户租户搜索表单
-export const userTenantFormSchema: FormSchema[] = [
-  {
-    label: '账号',
-    field: 'username',
-    component: 'Input',
-    colProps: { span: 6 },
-  },
-  {
-    label: '名字',
-    field: 'realname',
-    component: 'Input',
-    colProps: { span: 6 },
-  },
-  {
-    label: '性别',
-    field: 'sex',
-    component: 'JDictSelectTag',
-    componentProps: {
-      dictCode: 'sex',
-      placeholder: '请选择性别',
-      stringToNumber: true,
-    },
-    colProps: { span: 6 },
   },
 ];
 

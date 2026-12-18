@@ -29,7 +29,6 @@ export function useHeaderSetting() {
 
   const getShowMixHeaderRef = computed(() => !unref(getIsSidebarType) && unref(getShowHeader));
 
-  const getShowDoc = computed(() => appStore.getHeaderSetting.showDoc);
 
   const getHeaderTheme = computed(() => appStore.getHeaderSetting.theme);
 
@@ -45,7 +44,6 @@ export function useHeaderSetting() {
 
   const getShowFullScreen = computed(() => appStore.getHeaderSetting.showFullScreen);
 
-  const getShowNotice = computed(() => appStore.getHeaderSetting.showNotice);
 
   const getShowBread = computed(() => {
     return unref(getMenuMode) !== MenuModeEnum.HORIZONTAL && unref(getShowBreadCrumb) && !unref(getSplit);
@@ -69,12 +67,10 @@ export function useHeaderSetting() {
   return {
     setHeaderSetting,
 
-    getShowDoc,
     getShowSearch,
     getHeaderTheme,
     getUseLockPage,
     getShowFullScreen,
-    getShowNotice,
     getShowBread,
     getShowContent,
     getShowHeaderLogo,

@@ -2,11 +2,9 @@ export default {
   footer: { onlinePreview: 'JEECG首页', onlineDocument: '在线文档' },
   header: {
     // user dropdown
-    dropdownItemDoc: '官网',
     dropdownItemLoginOut: '退出系统',
     dropdownItemSwitchPassword: '密码修改',
     dropdownItemSwitchDepart: '切换部门',
-    dropdownItemRefreshCache: '刷新缓存',
     dropdownItemSwitchAccount: '账户设置',
     dropdownItemSwitchDefaultHomePage: '切换首页',
 
@@ -14,9 +12,7 @@ export default {
     dropdownItemSwitchDefaultAndroid: '移动App',
 
     // tooltip
-    tooltipErrorLog: '错误日志',
     tooltipLock: '锁定屏幕',
-    tooltipNotify: '消息通知',
 
     tooltipEntryFull: '全屏',
     tooltipExitFull: '退出全屏',
@@ -28,8 +24,6 @@ export default {
 
     home: '首页',
     welcomeIn:"欢迎进入",
-    refreshCacheComplete: "刷新缓存完成！",
-    refreshCacheFailure: "刷新缓存失败！",
   },
   multipleTab: {
     reload: '刷 新',
@@ -38,7 +32,6 @@ export default {
     closeRight: '关闭右侧',
     closeOther: '关闭其它',
     closeAll: '关闭全部',
-    homeDesign: '门户设计',
   },
   setting: {
     // content mode

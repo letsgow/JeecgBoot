@@ -3,7 +3,6 @@ package org.jeecg.modules.system.controller;
 
 import cn.hutool.core.util.RandomUtil;
 import com.alibaba.fastjson.JSON;
-import com.alibaba.fastjson.JSONArray;
 import com.alibaba.fastjson.JSONObject;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
@@ -16,9 +15,7 @@ import org.apache.shiro.authz.annotation.RequiresPermissions;
 import org.apache.shiro.authz.annotation.RequiresRoles;
 import org.jeecg.common.api.vo.Result;
 import org.jeecg.common.aspect.annotation.PermissionData;
-import org.jeecg.common.base.BaseMap;
 import org.jeecg.common.config.TenantContext;
-import org.jeecg.common.constant.CacheConstant;
 import org.jeecg.common.constant.CommonConstant;
 import org.jeecg.common.constant.PasswordConstant;
 import org.jeecg.common.constant.SymbolConstant;
@@ -37,12 +34,9 @@ import org.jeecg.modules.system.model.SysUserSysDepPostModel;
 import org.jeecg.modules.system.model.SysUserSysDepartModel;
 import org.jeecg.modules.system.service.*;
 import org.jeecg.modules.system.util.ImportSysUserCache;
-import org.jeecg.modules.system.vo.SysDepartUsersVO;
 import org.jeecg.modules.system.vo.SysUserExportVo;
-import org.jeecg.modules.system.vo.SysUserGroupVO;
 import org.jeecg.modules.system.vo.SysUserRoleVO;
 import org.jeecg.modules.system.vo.lowapp.DepartAndUserInfo;
-import org.jeecg.modules.system.vo.lowapp.UpdateDepartInfo;
 import org.jeecgframework.poi.excel.def.NormalExcelConstants;
 import org.jeecgframework.poi.excel.entity.ExportParams;
 import org.jeecgframework.poi.excel.entity.enmus.ExcelType;
@@ -82,8 +76,6 @@ public class SysUserController {
 	@Autowired
 	private ISysUserRoleService sysUserRoleService;
 
-	@Autowired
-	private ISysUgroupUserService sysUgroupUserService;
 
 	@Autowired
 	private ISysUserDepartService sysUserDepartService;
@@ -228,42 +220,6 @@ public class SysUserController {
 		}
 		return result;
 	}
-
-    /**
-     * 添加用户【后台租户模式专用，敲敲云不要用这个】
-     *
-     * @param jsonObject
-     * @return
-     */
-    @RequiresPermissions("system:user:addTenantUser")
-    @RequestMapping(value = "/addTenantUser", method = RequestMethod.POST)
-    public Result<SysUser> addTenantUser(@RequestBody JSONObject jsonObject) {
-        Result<SysUser> result = new Result<SysUser>();
-        String selectedRoles = jsonObject.getString("selectedroles");
-        String selectedDeparts = jsonObject.getString("selecteddeparts");
-        try {
-            SysUser user = JSON.parseObject(jsonObject.toJSONString(), SysUser.class);
-            user.setCreateTime(new Date());//设置创建时间
-            String salt = oConvertUtils.randomGen(8);
-            user.setSalt(salt);
-            String passwordEncode = PasswordUtil.encrypt(user.getUsername(), user.getPassword(), salt);
-            user.setPassword(passwordEncode);
-            user.setStatus(1);
-            user.setDelFlag(CommonConstant.DEL_FLAG_0);
-            //用户表字段org_code不能在这里设置他的值
-            user.setOrgCode(null);
-            // 保存用户走一个service 保证事务
-            //获取租户ids
-            String relTenantIds = jsonObject.getString("relTenantIds");
-            sysUserService.saveUser(user, selectedRoles, selectedDeparts, relTenantIds, true);
-            baseCommonService.addLog("添加用户，username： " + user.getUsername(), CommonConstant.LOG_TYPE_2, 2);
-            result.success("添加成功！");
-        } catch (Exception e) {
-            log.error(e.getMessage(), e);
-            result.error500("操作失败");
-        }
-        return result;
-    }
 
 	/**
 	 * 删除用户
@@ -791,101 +747,6 @@ public class SysUserController {
         return result;
     }
     /**
-     * 给指定用户组添加用户
-     *
-     * @param
-     * @return
-     */
-    @RequestMapping(value = "/addSysUserGroup", method = RequestMethod.POST)
-    public Result<String> addSysUserGroup(@RequestBody SysUserGroupVO sysUserGroupVO) {
-        Result<String> result = new Result<String>();
-        try {
-            String groupId = sysUserGroupVO.getGroupId();
-            for(String sysUserId : sysUserGroupVO.getUserIdList()) {
-                SysUgroupUser sysUgroupUser = new SysUgroupUser(sysUserId,groupId);
-                QueryWrapper<SysUgroupUser> queryWrapper = new QueryWrapper<SysUgroupUser>();
-                queryWrapper.eq("group_id", groupId).eq("user_id",sysUserId);
-                SysUgroupUser one = sysUgroupUserService.getOne(queryWrapper);
-                if(one==null){
-                    sysUgroupUserService.save(sysUgroupUser);
-                }
-
-            }
-            result.setMessage("添加成功!");
-            result.setSuccess(true);
-            return result;
-        }catch(Exception e) {
-            log.error(e.getMessage(), e);
-            result.setSuccess(false);
-            result.setMessage("出错了: " + e.getMessage());
-            return result;
-        }
-    }
-    /**
-     *   删除指定用户组的用户关系
-     * @param
-     * @return
-     */
-    @RequestMapping(value = "/deleteGroupUser", method = RequestMethod.DELETE)
-    public Result<SysUgroupUser> deleteGroupUser(@RequestParam(name="groupId") String groupId,
-                                                 @RequestParam(name="userId",required=true) String userId
-    ) {
-        Result<SysUgroupUser> result = new Result<SysUgroupUser>();
-        try {
-            QueryWrapper<SysUgroupUser> queryWrapper = new QueryWrapper<SysUgroupUser>();
-            queryWrapper.eq("group_id", groupId).eq("user_id",userId);
-            sysUgroupUserService.remove(queryWrapper);
-            result.success("删除成功!");
-        }catch(Exception e) {
-            log.error(e.getMessage(), e);
-            result.error500("删除失败！");
-        }
-        return result;
-    }
-    /**
-     * 批量删除指定用户组下的用户关系
-     *
-     * @param
-     * @return
-     */
-    @RequestMapping(value = "/deleteUserGroupBatch", method = RequestMethod.DELETE)
-    public Result<SysUgroupUser> deleteUserGroupBatch(
-            @RequestParam(name="groupId") String groupId,
-            @RequestParam(name="userIds",required=true) String userIds) {
-        Result<SysUgroupUser> result = new Result<SysUgroupUser>();
-        try {
-            QueryWrapper<SysUgroupUser> queryWrapper = new QueryWrapper<SysUgroupUser>();
-            queryWrapper.eq("group_id", groupId).in("user_id",Arrays.asList(userIds.split(",")));
-            sysUgroupUserService.remove(queryWrapper);
-            result.success("删除成功!");
-        }catch(Exception e) {
-            log.error(e.getMessage(), e);
-            result.error500("删除失败！");
-        }
-        return result;
-    }
-    /**
-     * 用户组下用户分页列表查询
-     * @param pageNo
-     * @param pageSize
-     * @param req
-     * @return
-     */
-    @RequestMapping(value = "/groupUserList", method = RequestMethod.GET)
-    public Result<IPage<SysUser>> groupUserList(@RequestParam(name="pageNo", defaultValue="1") Integer pageNo,
-                                           @RequestParam(name="pageSize", defaultValue="10") Integer pageSize, HttpServletRequest req) {
-        Result<IPage<SysUser>> result = new Result<IPage<SysUser>>();
-        Page<SysUser> page = new Page<SysUser>(pageNo, pageSize);
-        String groupId = req.getParameter("groupId");
-        String username = req.getParameter("username");
-        String realname = req.getParameter("realname");
-        Integer status = oConvertUtils.getInteger(req.getParameter("status"), null);
-        IPage<SysUser> pageList = sysUserService.getUserByUgroupId(page,groupId,username,realname,status);
-        result.setSuccess(true);
-        result.setResult(pageList);
-        return result;
-    }
-    /**
      * 部门用户列表
      */
     @RequestMapping(value = "/departUserList", method = RequestMethod.GET)
@@ -952,52 +813,6 @@ public class SysUserController {
     }
 
     /**
-     * 根据 orgCode 查询用户，包括子部门下的用户 【不包含岗位下的用户】
-     * 针对通讯录模块做的接口，将多个部门的用户合并成一条记录，并转成对前端友好的格式
-     */
-    @GetMapping("/queryByOrgCodeForAddressList")
-    public Result<?> queryByOrgCodeForAddressList(
-            @RequestParam(name = "pageNo", defaultValue = "1") Integer pageNo,
-            @RequestParam(name = "pageSize", defaultValue = "10") Integer pageSize,
-            @RequestParam(name = "orgCode",required = false) String orgCode,
-            SysUser userParams
-    ) {
-        IPage page = new Page(pageNo, pageSize);
-        IPage<SysUserSysDepartModel> pageList = sysUserService.queryUserByOrgCode(orgCode, userParams, page);
-        List<SysUserSysDepartModel> list = pageList.getRecords();
-
-        // 记录所有出现过的 user, key = userId
-        Map<String, JSONObject> hasUser = new HashMap<>(list.size());
-
-        JSONArray resultJson = new JSONArray(list.size());
-
-        for (SysUserSysDepartModel item : list) {
-            String userId = item.getId();
-            // userId
-            JSONObject getModel = hasUser.get(userId);
-            // 之前已存在过该用户，直接合并数据
-            if (getModel != null) {
-                String departName = getModel.get("departName").toString();
-                getModel.put("departName", (departName + " | " + item.getDepartName()));
-            } else {
-                // 将用户对象转换为json格式，并将部门信息合并到 json 中
-                JSONObject json = JSON.parseObject(JSON.toJSONString(item));
-                json.remove("id");
-                json.put("userId", userId);
-                json.put("departId", item.getDepartId());
-                json.put("departName", item.getDepartName());
-//                json.put("avatar", item.getSysUser().getAvatar());
-                resultJson.add(json);
-                hasUser.put(userId, json);
-            }
-        }
-
-        IPage<JSONObject> result = new Page<>(pageNo, pageSize, pageList.getTotal());
-        result.setRecords(resultJson.toJavaList(JSONObject.class));
-        return Result.ok(result);
-    }
-
-    /**
      * 根据 orgCode 查询用户，包括公司、子公司、岗位部门下的用户
      */
     @GetMapping("/queryDepartPostByOrgCode")
@@ -1047,100 +862,6 @@ public class SysUserController {
     }
     
     /**
-     * 给指定部门添加对应的用户
-     */
-    @RequiresPermissions("system:user:editDepartWithUser")
-    @RequestMapping(value = "/editSysDepartWithUser", method = RequestMethod.POST)
-    public Result<String> editSysDepartWithUser(@RequestBody SysDepartUsersVO sysDepartUsersVO) {
-        Result<String> result = new Result<String>();
-        try {
-            String sysDepId = sysDepartUsersVO.getDepId();
-            boolean updated = false;
-            for(String sysUserId:sysDepartUsersVO.getUserIdList()) {
-                SysUserDepart sysUserDepart = new SysUserDepart(null,sysUserId,sysDepId);
-                QueryWrapper<SysUserDepart> queryWrapper = new QueryWrapper<SysUserDepart>();
-                queryWrapper.eq("dep_id", sysDepId).eq("user_id",sysUserId);
-                SysUserDepart one = sysUserDepartService.getOne(queryWrapper);
-                if(one==null){
-                    updated = true;
-                    sysUserDepartService.save(sysUserDepart);
-                }
-            }
-            // 【JHHB-737】更新关系后清空用户缓存
-            if (updated) {
-                redisUtil.removeAll(CacheConstant.SYS_USERS_CACHE);
-            }
-            result.setMessage("添加成功!");
-            result.setSuccess(true);
-            return result;
-        }catch(Exception e) {
-            log.error(e.getMessage(), e);
-            result.setSuccess(false);
-            result.setMessage("出错了: " + e.getMessage());
-            return result;
-        }
-    }
-
-    /**
-     *   删除指定机构的用户关系
-     */
-    @RequiresPermissions("system:user:deleteUserInDepart")
-    @RequestMapping(value = "/deleteUserInDepart", method = RequestMethod.DELETE)
-    public Result<SysUserDepart> deleteUserInDepart(@RequestParam(name="depId") String depId,
-                                                    @RequestParam(name="userId",required=true) String userId
-    ) {
-        Result<SysUserDepart> result = new Result<SysUserDepart>();
-        try {
-            QueryWrapper<SysUserDepart> queryWrapper = new QueryWrapper<SysUserDepart>();
-            queryWrapper.eq("dep_id", depId).eq("user_id",userId);
-            boolean b = sysUserDepartService.remove(queryWrapper);
-            if(b){
-                List<SysDepartRole> sysDepartRoleList = departRoleService.list(new QueryWrapper<SysDepartRole>().eq("depart_id",depId));
-                List<String> roleIds = sysDepartRoleList.stream().map(SysDepartRole::getId).collect(Collectors.toList());
-                if(roleIds != null && roleIds.size()>0){
-                    QueryWrapper<SysDepartRoleUser> query = new QueryWrapper<>();
-                    query.eq("user_id",userId).in("drole_id",roleIds);
-                    departRoleUserService.remove(query);
-                }
-                result.success("删除成功!");
-            }else{
-                result.error500("当前选中部门与用户无关联关系!");
-            }
-        }catch(Exception e) {
-            log.error(e.getMessage(), e);
-            result.error500("删除失败！");
-        }
-        return result;
-    }
-
-    /**
-     * 批量删除指定机构的用户关系
-     */
-    @RequiresPermissions("system:user:deleteUserInDepartBatch")
-    @RequestMapping(value = "/deleteUserInDepartBatch", method = RequestMethod.DELETE)
-    public Result<SysUserDepart> deleteUserInDepartBatch(
-            @RequestParam(name="depId") String depId,
-            @RequestParam(name="userIds",required=true) String userIds) {
-        Result<SysUserDepart> result = new Result<SysUserDepart>();
-        try {
-            QueryWrapper<SysUserDepart> queryWrapper = new QueryWrapper<SysUserDepart>();
-            queryWrapper.eq("dep_id", depId).in("user_id",Arrays.asList(userIds.split(",")));
-            boolean b = sysUserDepartService.remove(queryWrapper);
-            if(b){
-                departRoleUserService.removeDeptRoleUser(Arrays.asList(userIds.split(",")),depId);
-            }else{
-                result.error500("删除失败，目标用户不在当前部门！");
-                return result;
-            }
-            result.success("删除成功!");
-        }catch(Exception e) {
-            log.error(e.getMessage(), e);
-            result.error500("删除失败！");
-        }
-        return result;
-    }
-    
-    /**
          *  查询当前用户的所有部门/当前部门编码
      * @return
      */
@@ -1161,9 +882,6 @@ public class SysUserController {
         }
         return result;
     }
-
-    
-
 
 	/**
 	 * 用户注册接口
@@ -1613,28 +1331,6 @@ public class SysUserController {
         return result;
     }
     /**
-     * 移动端保存设备信息
-     * @param clientId
-     * @return
-     */
-    @RequestMapping(value = "/saveClientId", method = RequestMethod.GET)
-    public Result<SysUser> saveClientId(HttpServletRequest request,@RequestParam(value = "clientId",required = false)String clientId) {
-        Result<SysUser> result = new Result<SysUser>();
-        try {
-            String username = JwtUtil.getUserNameByToken(request);
-            SysUser sysUser = sysUserService.getUserByName(username);
-            if(sysUser==null) {
-                result.error500("未找到对应用户!");
-            }else {
-                sysUserService.updateClientId(clientId,sysUser.getId());
-            }
-        } catch (Exception e) {
-            log.error(e.getMessage(), e);
-            result.error500("操作失败!");
-        }
-        return result;
-    }
-    /**
      * 根据userid获取用户信息和部门员工信息
      *
      * @return Result
@@ -1975,64 +1671,6 @@ public class SysUserController {
     public Result<DepartAndUserInfo> searchByKeyword(@RequestParam(name="keyword",required=false) String keyword) {
         DepartAndUserInfo info = sysUserService.searchByKeyword(keyword);
         return Result.ok(info);
-    }
-
-    /**
-     * 编辑部门前获取部门相关信息 【low-app】
-     * @param id
-     * @return
-     */
-    @GetMapping("/getUpdateDepartInfo")
-    public Result<UpdateDepartInfo> getUpdateDepartInfo(@RequestParam(name="id",required=false) String id) {
-        UpdateDepartInfo info = sysUserService.getUpdateDepartInfo(id);
-        return Result.ok(info);
-    }
-
-    /**
-     * 编辑部门 【low-app】
-     * @param updateDepartInfo
-     * @return
-     */
-    @PutMapping("/doUpdateDepartInfo")
-    public Result<?> doUpdateDepartInfo(@RequestBody UpdateDepartInfo updateDepartInfo) {
-        sysUserService.doUpdateDepartInfo(updateDepartInfo);
-        return Result.ok();
-    }
-
-    /**
-     * 设置负责人 取消负责人
-     * @param json
-     * @return
-     */
-    @PutMapping("/changeDepartChargePerson")
-    public Result<?> changeDepartChargePerson(@RequestBody JSONObject json) {
-        sysUserService.changeDepartChargePerson(json);
-        return Result.ok();
-    }
-
-    /**
-     * 修改租户下的用户【低代码应用专用接口】
-     * @param sysUser
-     * @param req
-     * @return
-     */
-    @RequestMapping(value = "/editTenantUser", method = {RequestMethod.PUT,RequestMethod.POST})
-    public Result<String> editTenantUser(@RequestBody SysUser sysUser,HttpServletRequest req){
-        Result<String> result = new Result<>();
-        String tenantId = TokenUtils.getTenantIdByRequest(req);
-        if(oConvertUtils.isEmpty(tenantId)){
-            return result.error500("无权修改他人信息！");
-        }
-        LambdaQueryWrapper<SysUserTenant> query = new LambdaQueryWrapper<>();
-        query.eq(SysUserTenant::getTenantId,Integer.valueOf(tenantId));
-        query.eq(SysUserTenant::getUserId,sysUser.getId());
-        SysUserTenant one = userTenantService.getOne(query);
-        if(null == one){
-            return result.error500("非当前租户下的用户，不允许修改！");
-        }
-        String departs = req.getParameter("selecteddeparts");
-        sysUserService.editTenantUser(sysUser,tenantId,departs,null);
-        return Result.ok("修改成功");
     }
 
     /**

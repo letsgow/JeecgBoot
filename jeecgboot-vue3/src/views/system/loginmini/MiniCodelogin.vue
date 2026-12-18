@@ -4,7 +4,8 @@
       <div class="aui-form">
         <div class="aui-image">
           <div class="aui-image-text">
-            <img :src="adTextImg" alt="" />
+            <div class="aui-image-title">{{ t('sys.login.signInTitle') }}</div>
+            <div class="aui-image-description">{{ t('sys.login.signInDesc') }}</div>
           </div>
         </div>
         <div class="aui-formBox aui-formEwm">
@@ -33,22 +34,22 @@
           <div class="aui-flex" :class="`${prefixCls}-sign-in-way`">
             <div class="aui-flex-box">
               <div class="aui-third-login">
-                <a href="" title="github" @click="onThirdLogin('github')"><GithubFilled /></a>
+                <a title="github" @click="onThirdLogin('github')"><GithubFilled /></a>
               </div>
             </div>
             <div class="aui-flex-box">
               <div class="aui-third-login">
-                <a href="" title="企业微信" @click="onThirdLogin('wechat_enterprise')"><icon-font class="item-icon" type="icon-qiyeweixin3" /></a>
+                <a title="企业微信" @click="onThirdLogin('wechat_enterprise')"><icon-font class="item-icon" type="icon-qiyeweixin3" /></a>
               </div>
             </div>
             <div class="aui-flex-box">
               <div class="aui-third-login">
-                <a href="" title="钉钉" @click="onThirdLogin('dingtalk')"><DingtalkCircleFilled /></a>
+                <a title="钉钉" @click="onThirdLogin('dingtalk')"><DingtalkCircleFilled /></a>
               </div>
             </div>
             <div class="aui-flex-box">
               <div class="aui-third-login">
-                <a href="" title="微信" @click="onThirdLogin('wechat_open')"><WechatFilled /></a>
+                <a title="微信" @click="onThirdLogin('wechat_open')"><WechatFilled /></a>
               </div>
             </div>
           </div>
@@ -67,7 +68,6 @@
   import { QrCode } from '/@/components/Qrcode/index';
   import ThirdModal from '/@/views/sys/login/ThirdModal.vue';
   import logoImg from '/@/assets/loginmini/icon/jeecg_logo.png';
-  import adTextImg from '/@/assets/loginmini/icon/jeecg_ad_text.png';
   import { useI18n } from '/@/hooks/web/useI18n';
   import { useDesign } from "/@/hooks/web/useDesign";
   import { GithubFilled, WechatFilled, DingtalkCircleFilled } from '@ant-design/icons-vue';

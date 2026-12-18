@@ -2,19 +2,15 @@ export default {
   footer: { onlinePreview: 'Preview', onlineDocument: 'Document' },
   header: {
     // user dropdown
-    dropdownItemDoc: 'Document',
     dropdownItemLoginOut: 'Login Out',
     dropdownItemSwitchPassword: 'Password Change',
     dropdownItemSwitchDepart: 'Switch Department',
-    dropdownItemRefreshCache: 'Clean cache',
     dropdownItemSwitchAccount: 'Account Setting',
     dropdownItemSwitchDefaultHomePage: 'Switch Home Page',
     dropdownItemSwitchDefaultWeb: 'Web Download',
     dropdownItemSwitchDefaultAndroid: 'Android Apk Download',
 
-    tooltipErrorLog: 'Error log',
     tooltipLock: 'Lock screen',
-    tooltipNotify: 'Notification',
 
     tooltipEntryFull: 'Full Screen',
     tooltipExitFull: 'Exit Full Screen',
@@ -26,8 +22,6 @@ export default {
 
     home: 'Home',
     welcomeIn: 'Welcome in',
-    refreshCacheComplete: 'Refresh cache complete',
-    refreshCacheFailure: 'Refresh cache failure',
   },
   multipleTab: {
     reload: 'Refresh current',
@@ -36,7 +30,6 @@ export default {
     closeRight: 'Close Right',
     closeOther: 'Close Other',
     closeAll: 'Close All',
-    homeDesign: 'Home Design',
   },
   setting: {
     // content mode

@@ -3,13 +3,8 @@ package org.jeecg.modules.api.controller;
 import com.alibaba.fastjson.JSONObject;
 import lombok.extern.slf4j.Slf4j;
 import org.jeecg.common.api.dto.AiragFlowDTO;
-import org.jeecg.common.api.dto.DataLogDTO;
 import org.jeecg.common.api.dto.OnlineAuthDTO;
-import org.jeecg.common.api.dto.PushMessageDTO;
-import org.jeecg.common.api.dto.message.*;
 import org.jeecg.common.api.vo.Result;
-import org.jeecg.common.constant.enums.DySmsEnum;
-import org.jeecg.common.constant.enums.EmailTemplateEnum;
 import org.jeecg.common.desensitization.util.SensitiveInfoUtil;
 import org.jeecg.common.system.vo.*;
 import org.jeecg.modules.system.service.ISysUserService;
@@ -37,60 +32,6 @@ public class SystemApiController {
     private SysBaseApiImpl sysBaseApi;
     @Autowired
     private ISysUserService sysUserService;
-
-    /**
-     * 发送系统消息
-     * @param message 使用构造器赋值参数 如果不设置category(消息类型)则默认为2 发送系统消息
-     */
-    @PostMapping("/sendSysAnnouncement")
-    public void sendSysAnnouncement(@RequestBody MessageDTO message){
-        sysBaseApi.sendSysAnnouncement(message);
-    }
-
-    /**
-     * 发送消息 附带业务参数
-     * @param message 使用构造器赋值参数
-     */
-    @PostMapping("/sendBusAnnouncement")
-    public void sendBusAnnouncement(@RequestBody BusMessageDTO message){
-        sysBaseApi.sendBusAnnouncement(message);
-    }
-
-    /**
-     * 通过模板发送消息
-     * @param message 使用构造器赋值参数
-     */
-    @PostMapping("/sendTemplateAnnouncement")
-    public void sendTemplateAnnouncement(@RequestBody TemplateMessageDTO message){
-        sysBaseApi.sendTemplateAnnouncement(message);
-    }
-
-    /**
-     * 通过模板发送消息 附带业务参数
-     * @param message 使用构造器赋值参数
-     */
-    @PostMapping("/sendBusTemplateAnnouncement")
-    public void sendBusTemplateAnnouncement(@RequestBody BusTemplateMessageDTO message){
-        sysBaseApi.sendBusTemplateAnnouncement(message);
-    }
-
-    /**
-     * 通过消息中心模板，生成推送内容
-     * @param templateDTO 使用构造器赋值参数
-     * @return
-     */
-    @PostMapping("/parseTemplateByCode")
-    public String parseTemplateByCode(@RequestBody TemplateDTO templateDTO){
-        return sysBaseApi.parseTemplateByCode(templateDTO);
-    }
-
-    /**
-     * 根据业务类型busType及业务busId修改消息已读
-     */
-    @GetMapping("/updateSysAnnounReadFlag")
-    public void updateSysAnnounReadFlag(@RequestParam("busType") String busType, @RequestParam("busId")String busId){
-        sysBaseApi.updateSysAnnounReadFlag(busType, busId);
-    }
 
     /**
      * 根据用户账号查询用户信息
@@ -255,16 +196,6 @@ public class SystemApiController {
     }
 
     /**
-     * 查询所有分类字典
-     * @return
-     */
-    @GetMapping("/queryAllSysCategory")
-    List<SysCategoryModel> queryAllSysCategory(){
-        return sysBaseApi.queryAllSysCategory();
-    }
-
-
-    /**
      * 查询所有部门 作为字典信息 id -->value,departName -->text
      * @return
      */
@@ -317,19 +248,6 @@ public class SystemApiController {
     }
 
     /**
-     * 根据 id 查询数据库中存储的 DynamicDataSourceModel
-     *
-     * @param dbSourceId
-     * @return
-     */
-    @GetMapping("/getDynamicDbSourceById")
-    DynamicDataSourceModel getDynamicDbSourceById(@RequestParam("dbSourceId")String dbSourceId){
-        return sysBaseApi.getDynamicDbSourceById(dbSourceId);
-    }
-
-
-
-    /**
      * 根据部门Id获取部门负责人
      * @param deptId
      * @return
@@ -348,28 +266,6 @@ public class SystemApiController {
     public DictModel getParentDepartId(@RequestParam("departId")String departId){
         return sysBaseApi.getParentDepartId(departId);
     }
-
-    /**
-     * 根据 code 查询数据库中存储的 DynamicDataSourceModel
-     *
-     * @param dbSourceCode
-     * @return
-     */
-    @GetMapping("/getDynamicDbSourceByCode")
-    public DynamicDataSourceModel getDynamicDbSourceByCode(@RequestParam("dbSourceCode") String dbSourceCode){
-        return sysBaseApi.getDynamicDbSourceByCode(dbSourceCode);
-    }
-
-    /**
-     * 给指定用户发消息
-     * @param userIds
-     * @param cmd
-     */
-    @GetMapping("/sendWebSocketMsg")
-    public void sendWebSocketMsg(String[] userIds, String cmd){
-        sysBaseApi.sendWebSocketMsg(userIds, cmd);
-    }
-
 
     /**
      * 根据id获取所有参与用户
@@ -397,19 +293,6 @@ public class SystemApiController {
     @GetMapping("/queryAllUser")
     public JSONObject queryAllUser(@RequestParam(name="userIds",required=false)String userIds, @RequestParam(name="pageNo",required=false) Integer pageNo,@RequestParam(name="pageSize",required=false) Integer pageSize){
         return sysBaseApi.queryAllUser(userIds, pageNo, pageSize);
-    }
-
-
-
-    /**
-     * 将会议签到信息推动到预览
-     * userIds
-     * @return
-     * @param userId
-     */
-    @GetMapping("/meetingSignWebsocket")
-    public void meetingSignWebsocket(@RequestParam("userId")String userId){
-        sysBaseApi.meetingSignWebsocket(userId);
     }
 
     /**
@@ -586,68 +469,6 @@ public class SystemApiController {
     }
 
     /**
-     * 40发送邮件消息
-     * @param email
-     * @param title
-     * @param content
-     */
-    @GetMapping("/sendEmailMsg")
-    public void sendEmailMsg(@RequestParam("email")String email,@RequestParam("title")String title,@RequestParam("content")String content){
-         this.sysBaseApi.sendEmailMsg(email,title,content);
-    };
-    /**
-     * 发送html模版邮件消息
-     * @param email
-     * @param title
-     * @param emailTemplateEnum 邮件模版枚举
-     * @param params            模版参数
-     */
-    @GetMapping("/sendHtmlTemplateEmail")
-    public void sendHtmlTemplateEmail(@RequestParam("email")String email, @RequestParam("title")String title, @RequestParam("emailEnum") EmailTemplateEnum emailTemplateEnum, @RequestParam("params") JSONObject params){
-         this.sysBaseApi.sendHtmlTemplateEmail(email,title,emailTemplateEnum,params);
-    };
-    /**
-     * 发送短信消息
-     * @param phone  手机号码
-     * @param params  模版参数
-     * @param dySmsEnum 短信模版枚举
-     */
-    @GetMapping("/sendSmsMsg")
-    public void sendSmsMsg(@RequestParam("phone")String phone, @RequestParam("params") JSONObject params, @RequestParam("dySmsEnum") DySmsEnum dySmsEnum){
-         this.sysBaseApi.sendSmsMsg(phone,params,dySmsEnum);
-    };
-    /**
-     * 41 获取公司下级部门和公司下所有用户信息
-     * @param orgCode
-     */
-    @GetMapping("/getDeptUserByOrgCode")
-    List<Map> getDeptUserByOrgCode(@RequestParam("orgCode")String orgCode){
-       return this.sysBaseApi.getDeptUserByOrgCode(orgCode);
-    }
-
-    /**
-     * 查询分类字典翻译
-     *
-     * @param ids 分类字典表id
-     * @return
-     */
-    @GetMapping("/loadCategoryDictItem")
-    public List<String> loadCategoryDictItem(@RequestParam("ids") String ids) {
-        return sysBaseApi.loadCategoryDictItem(ids);
-    }
-
-    /**
-     * 反向翻译分类字典，用于导入
-     *
-     * @param names 名称，逗号分割
-     * @return
-     */
-    @GetMapping("/loadCategoryDictItemByNames")
-    List<String> loadCategoryDictItemByNames(@RequestParam("names") String names, @RequestParam("delNotExist") boolean delNotExist) {
-        return sysBaseApi.loadCategoryDictItemByNames(names, delNotExist);
-    }
-
-    /**
      * 根据字典code加载字典text
      *
      * @param dictCode 顺序：tableName,text,code
@@ -795,34 +616,6 @@ public class SystemApiController {
     }
 
     /**
-     * 发送模板信息
-     * @param message
-     */
-    @PostMapping("/sendTemplateMessage")
-    public void sendTemplateMessage(@RequestBody MessageDTO message){
-        sysBaseApi.sendTemplateMessage(message);
-    }
-
-    /**
-     * 获取消息模板内容
-     * @param code
-     * @return
-     */
-    @GetMapping("/getTemplateContent")
-    public String getTemplateContent(@RequestParam("code") String code){
-        return this.sysBaseApi.getTemplateContent(code);
-    }
-
-    /**
-     * 保存数据日志
-     * @param dataLogDto
-     */
-    @PostMapping("/saveDataLog")
-    public void saveDataLog(@RequestBody DataLogDTO dataLogDto){
-        this.sysBaseApi.saveDataLog(dataLogDto);
-    }
-
-    /**
      * 更新头像
      * @param loginUser
      * @return
@@ -832,15 +625,6 @@ public class SystemApiController {
         this.sysBaseApi.updateAvatar(loginUser);
     }
 
-    /**
-     * 向app端 websocket推送聊天刷新消息
-     * @param userId
-     * @return
-     */
-    @GetMapping("/sendAppChatSocket")
-    public void sendAppChatSocket(@RequestParam(name="userId") String userId){
-        this.sysBaseApi.sendAppChatSocket(userId);
-    }
 
     /**
      * 根据roleCode查询角色信息，可逗号分隔多个
@@ -1042,20 +826,6 @@ public class SystemApiController {
     ) {
         return sysBaseApi.dictTableWhiteListCheckByDict(tableOrDictCode, fields);
     }
-    /**
-     * 自动发布通告
-     *
-     * @param dataId 通告ID
-     * @param currentUserName 发送人
-     * @return
-     */
-    @GetMapping("/announcementAutoRelease")
-    public void announcementAutoRelease(
-            @RequestParam("dataId") String dataId,
-            @RequestParam(value = "currentUserName", required = false) String currentUserName
-    ) {
-       sysBaseApi.announcementAutoRelease(dataId, currentUserName);
-    }
 
     /**
      * 根据部门编码查询公司信息
@@ -1126,15 +896,6 @@ public class SystemApiController {
     @GetMapping("/queryUserIdsByCascadeDeptIds")
     public List<String> queryUserIdsByCascadeDeptIds(@RequestParam("deptIds") List<String> deptIds){
         return sysBaseApi.queryUserIdsByCascadeDeptIds(deptIds);
-    }
-    /**
-     * 推送uniapp 消息
-     * @param pushMessageDTO
-     * @return
-     */
-    @PostMapping("/uniPushMsgToUser")
-    public void uniPushMsgToUser(@RequestBody PushMessageDTO pushMessageDTO){
-       sysBaseApi.uniPushMsgToUser(pushMessageDTO);
     }
 
     /**

@@ -16,7 +16,7 @@ import org.apache.commons.lang.StringUtils;
 import org.apache.shiro.SecurityUtils;
 import org.jeecg.common.config.TenantContext;
 import org.jeecg.common.constant.CommonConstant;
-import org.jeecg.common.constant.FillRuleConstant;
+import org.jeecg.modules.system.rule.OrgCodeRule;
 import org.jeecg.common.constant.SymbolConstant;
 import org.jeecg.common.constant.enums.DepartCategoryEnum;
 import org.jeecg.common.exception.JeecgBootBizTipException;
@@ -201,7 +201,7 @@ public class SysDepartServiceImpl extends ServiceImpl<SysDepartMapper, SysDepart
 			// 代码逻辑说明: 部门编码规则生成器做成公用配置
 			JSONObject formData = new JSONObject();
 			formData.put("parentId",parentId);
-			String[] codeArray = (String[]) FillRuleUtil.executeRule(FillRuleConstant.DEPART,formData);
+			String[] codeArray = OrgCodeRule.generate(formData);
 			sysDepart.setOrgCode(codeArray[0]);
 			String orgType = codeArray[1];
 			sysDepart.setOrgType(String.valueOf(orgType));

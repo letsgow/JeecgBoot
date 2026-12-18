@@ -42,7 +42,7 @@
   import { useSelectBiz } from '/@/components/Form/src/jeecg/hooks/useSelectBiz';
   import { useAttrs } from '/@/hooks/core/useAttrs';
   import TreeIcon from '/@/components/Form/src/jeecg/components/TreeIcon/TreeIcon.vue';
-  import { queryDepartAndPostTreeSync as queryDepartTreeSyncOrigin } from '/@/views/system/depart/depart.api';
+  import { queryDepartAndPostTreeSync as queryDepartTreeSyncOrigin } from '/@/api/common/api';
   import { selectProps } from '/@/components/Form/src/jeecg/props/props';
   import {defHttp} from "@/utils/http/axios";
   export default defineComponent({

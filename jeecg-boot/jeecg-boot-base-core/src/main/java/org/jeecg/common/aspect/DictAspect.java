@@ -121,7 +121,7 @@ public class DictAspect {
                         //update-begin---author:scott ---date:2026-04-16  for：【issues/9543】优先通过 getter 方法读取字段值（兼容实体重写 getter 的场景），getter 不存在时 fallback 到直接读字段-----------
                         Object fieldValue = getFieldValue(record, field);
                         //update-end---author:scott ---date:2026-04-16  for：【issues/9543】优先通过 getter 方法读取字段值（兼容实体重写 getter 的场景），getter 不存在时 fallback 到直接读字段-----------
-                        // 解决@JsonFormat注解解析不了的问题详见SysAnnouncement类的@JsonFormat
+                        // 解决@JsonFormat注解解析不了的问题
                         if (fieldValue instanceof Date) {
                             JsonFormat jsonFormat = field.getAnnotation(JsonFormat.class);
                             if (jsonFormat != null && oConvertUtils.isNotEmpty(jsonFormat.pattern())) {

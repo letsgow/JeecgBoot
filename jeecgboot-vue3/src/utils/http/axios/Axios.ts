@@ -247,25 +247,4 @@ export class VAxios {
         });
     });
   }
-
-
-  /**
-   * 【用于评论功能】自定义文件上传-请求
-   * @param url
-   * @param formData
-   */
-  uploadMyFile<T = any>(url, formData) {
-    const glob = useGlobSetting();
-    return this.axiosInstance
-      .request<T>({
-        url: url,
-        baseURL: glob.uploadUrl,
-        method: 'POST',
-        data: formData,
-        headers: {
-          'Content-type': ContentTypeEnum.FORM_DATA,
-          ignoreCancelToken: true,
-        },
-      });
-  }
 }

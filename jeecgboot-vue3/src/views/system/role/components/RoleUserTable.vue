@@ -2,7 +2,7 @@
   <BasicDrawer @register="registerBaseDrawer" title="角色用户" width="800" destroyOnClose>
     <BasicTable @register="registerTable" :rowSelection="rowSelection">
       <template #tableTitle>
-        <a-button type="primary" @click="handleCreate" v-if="!disableUserEdit"> 新增用户</a-button>
+        <a-button type="primary" @click="handleCreate"> 新增用户</a-button>
         <a-button type="primary" @click="handleSelect"> 已有用户</a-button>
 
         <a-dropdown v-if="checkedKeys.length > 0">
@@ -42,10 +42,6 @@
   import { getUserRoles } from '../../user/user.api';
 
   const emit = defineEmits(['register', 'hideUserList']);
-  const props = defineProps({
-    disableUserEdit: {type:Boolean,default:false}
-  })
-  
   const checkedKeys = ref<Array<string | number>>([]);
   const roleId = ref('');
   const [registerBaseDrawer, { setDrawerProps, closeDrawer }] = useDrawerInner(async (data) => {
@@ -62,7 +58,6 @@
     api: userList,
     columns: userColumns,
     formConfig: {
-      // 代码逻辑说明: 【QQYUN-5685】3、租户角色下,查询居左显示
       labelWidth: 60,
       schemas: roleUserSearchFormSchema,
       autoSubmitOnEnter: true,
@@ -176,7 +171,6 @@
       {
         label: '编辑',
         onClick: handleEdit.bind(null, record),
-        ifShow: () => !props.disableUserEdit,
       },
       {
         label: '取消关联',
@@ -190,9 +184,7 @@
 </script>
 
 <style scoped>
-  /*update-begin---author:wangshuai ---date:20230703  for：【QQYUN-5685】3、租户角色下,查询居左显示*/
   :deep(.ant-form-item-control-input-content){
     text-align: left;
   }
-  /*update-end---author:wangshuai ---date:20230703  for：【QQYUN-5685】3、租户角色下,查询居左显示*/
 </style>

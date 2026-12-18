@@ -10,15 +10,10 @@ import com.fasterxml.jackson.datatype.jsr310.deser.LocalTimeDeserializer;
 import com.fasterxml.jackson.datatype.jsr310.ser.LocalDateSerializer;
 import com.fasterxml.jackson.datatype.jsr310.ser.LocalDateTimeSerializer;
 import com.fasterxml.jackson.datatype.jsr310.ser.LocalTimeSerializer;
-import io.micrometer.prometheusmetrics.PrometheusMeterRegistry;
-import jakarta.annotation.PostConstruct;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
 import org.jeecg.config.filter.SvgSecurityFilter;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -57,16 +52,6 @@ public class WebMvcConfiguration implements WebMvcConfigurer {
     @Value("${spring.resource.static-locations:}")
     private String staticLocations;
 
-    @Autowired(required = false)
-    private PrometheusMeterRegistry prometheusMeterRegistry;
-
-    /**
-     * meterRegistryPostProcessor
-     * for [QQYUN-12558]【监控】系统监控的头两个tab不好使，接口404
-     */
-    @Autowired(required = false)
-    @Qualifier("meterRegistryPostProcessor")
-    private BeanPostProcessor meterRegistryPostProcessor;
 
     /**
      * 静态资源的配置 - 使得可以从磁盘中读取 Html、图片、视频、音频等
@@ -159,16 +144,6 @@ public class WebMvcConfiguration implements WebMvcConfigurer {
 	}
 	//update-end---author:scott ---date:20260813  for：Spring Boot 4默认Jackson 3统一Java时间格式------------
 
-//    /**
-//     * SpringBootAdmin的Httptrace不见了
-//     * https://blog.csdn.net/u013810234/article/details/110097201
-//     */
-//    @Bean
-//    public InMemoryHttpTraceRepository getInMemoryHttpTrace(){
-//        return new InMemoryHttpTraceRepository();
-//    }
-
-
     //update-begin---author:liusq ---date:20260525  for：【QQYUN-15536】修复上传SVG文件通过静态资源路径触发存储型XSS-----------
     /**
      * 注册 SVG 安全响应头过滤器
@@ -186,21 +161,6 @@ public class WebMvcConfiguration implements WebMvcConfigurer {
         return registration;
     }
     //update-end---author:liusq ---date:20260525  for：【QQYUN-15536】修复上传SVG文件通过静态资源路径触发存储型XSS-----------
-
-    /**
-     * 在Bean初始化完成后立即配置PrometheusMeterRegistry，避免在Meter注册后才配置MeterFilter
-     * for [QQYUN-12558]【监控】系统监控的头两个tab不好使，接口404
-     * @author chenrui
-     * @date 2025/5/26 16:46
-     */
-    @PostConstruct
-    public void initPrometheusMeterRegistry() {
-        // 确保在应用启动早期就配置MeterFilter，避免警告
-        if (null != meterRegistryPostProcessor && null != prometheusMeterRegistry) {
-            meterRegistryPostProcessor.postProcessAfterInitialization(prometheusMeterRegistry, "prometheusMeterRegistry");
-            log.info("PrometheusMeterRegistry 配置完成");
-        }
-    }
 
 //    /**
 //     * 注册拦截器【拦截器拦截参数，自动切换数据源——后期实现多租户切换数据源功能】

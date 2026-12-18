@@ -1,22 +1,11 @@
-import type { AppRouteRecordRaw, AppRouteModule } from '/@/router/types';
+import type { AppRouteRecordRaw } from '/@/router/types';
 
 import { PAGE_NOT_FOUND_ROUTE, REDIRECT_ROUTE } from '/@/router/routes/basic';
 
 import { PageEnum } from '/@/enums/pageEnum';
 import { t } from '/@/hooks/web/useI18n';
 
-const modules = import.meta.glob('./modules/**/*.ts', { eager: true });
-
-const routeModuleList: AppRouteModule[] = [];
-
-// 加入到路由集合中
-Object.keys(modules).forEach((key) => {
-  const mod = (modules as Recordable)[key].default || {};
-  const modList = Array.isArray(mod) ? [...mod] : [mod];
-  routeModuleList.push(...modList);
-});
-
-export const asyncRoutes = [PAGE_NOT_FOUND_ROUTE, ...routeModuleList];
+export const asyncRoutes = [PAGE_NOT_FOUND_ROUTE];
 
 export const RootRoute: AppRouteRecordRaw = {
   path: '/',
@@ -62,16 +51,6 @@ export const TokenLoginRoute: AppRouteRecordRaw = {
     ignoreAuth: true,
   },
 };
-export const onlinePreview = {
-  path: '/onlinePreview',
-  name: 'online-preview',
-  meta: {
-    title: 'wps文件预览',
-    ignoreAuth: false,
-  },
-  component: () => import('/@/components/onlinePreview/WpsFileView.vue'),
-};
-
 const syncBookParam = (to: any) => {
   if (to?.params?.bookId) {
     localStorage.setItem('currentBookId', String(to.params.bookId));
@@ -146,5 +125,4 @@ export const basicRoutes = [
   PAGE_NOT_FOUND_ROUTE,
   TokenLoginRoute,
   Oauth2LoginRoute,
-  onlinePreview,
 ];

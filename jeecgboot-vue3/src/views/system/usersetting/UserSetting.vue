@@ -24,15 +24,13 @@
 </template>
 
 <script lang="ts">
-import { ref, defineComponent, onMounted, provide, computed } from "vue";
+import { ref, defineComponent, computed } from "vue";
 import { Tabs } from "ant-design-vue";
 import { ScrollContainer } from "/@/components/Container";
 import { settingList } from "./UserSetting.data";
 import BaseSetting from "./BaseSetting.vue";
 import AccountSetting from "./AccountSetting.vue";
-import TenantSetting from "./TenantSetting.vue";
 import WeChatDingSetting from './WeChatDingSetting.vue';
-import { useRouter } from "vue-router";
 import { useDesign } from '/@/hooks/web/useDesign';
 import {useRootSetting} from "/@/hooks/setting/useRootSetting";
 import {ThemeEnum} from "/@/enums/appEnum";
@@ -43,7 +41,6 @@ export default defineComponent({
     TabPane: Tabs.TabPane,
     BaseSetting,
     AccountSetting,
-    TenantSetting,
     WeChatDingSetting,
   },
   props:{
@@ -57,17 +54,6 @@ export default defineComponent({
     const { getDarkMode} = useRootSetting();
     const isDark = computed(() => getDarkMode.value === ThemeEnum.DARK);
     const activeKey = ref<string>('1');
-    //是否为vip
-    const showVip = ref<boolean>(false);
-    //vip编码
-    const vipCode = ref<string>('');
-    const router = useRouter();
-    const componentList = computed(()=>{
-      if(showVip.value){
-        return settingList;
-      }
-      return settingList.filter((item)=> item.component != 'MyVipSetting');
-    })
 
     /**
      * 组件标题点击事件,解决第二次不加载数据
@@ -77,20 +63,6 @@ export default defineComponent({
       activeKey.value = key;
     }
 
-    function goToMyTeantPage(){
-      //update-begin---author:wangshuai ---date:20230721  for：【QQYUN-5726】邀请加入租户加个按钮直接跳转过去------------
-      //如果请求参数包含我的租户，直接跳转过去
-      let query = router.currentRoute.value.query;
-      if(query && query.page === 'tenantSetting'){
-        activeKey.value = "2";
-      }
-      //update-end---author:wangshuai ---date:20230721  for：【QQYUN-5726】邀请加入租户加个按钮直接跳转过去------------
-    }
-    
-    onMounted(()=>{
-      goToMyTeantPage();
-    })
-    
     return {
       prefixCls,
       settingList,

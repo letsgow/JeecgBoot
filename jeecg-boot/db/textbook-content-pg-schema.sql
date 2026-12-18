@@ -1,6 +1,18 @@
--- 教材内容、知识图谱与审核流 PostgreSQL 建表脚本（与 jeecg_pgvector 共用本地 PG 实例）
--- 执行：psql -U postgres -d jeecg_pgvector -v ON_ERROR_STOP=1 -f jeecg-boot/db/textbook-content-pg-schema.sql
+-- 教材内容、知识图谱与审核流 PostgreSQL 建表脚本
+--
+-- 落库位置：业务库（当前为 jeecg_clean），与向量库 jeecg_pgvector 分离。
+--   - 向量库只保留 embeddings 系列表（embeddings / embeddings_*_textbook_*）。
+--   - 内容、图谱、审核是业务数据，由 TextbookPgClient 走 Spring 主数据源访问。
+-- 执行：psql -h <业务库host> -U <业务库账号> -d jeecg_clean -v ON_ERROR_STOP=1 -f jeecg-boot/db/textbook-content-pg-schema.sql
 -- 全部语句为幂等（IF NOT EXISTS / CREATE OR REPLACE），可重复执行。
+--
+-- 若此前这些表建在 jeecg_pgvector，搬家步骤见第 7 节末尾的迁移说明，不要在两库重复写入。
+--
+-- 依赖：review_records / review_notices 的 id 默认值使用 gen_random_uuid()。
+--   PostgreSQL 13+ 内置该函数，无需扩展；13 以下需要 pgcrypto 扩展。
+--   若版本较低且没有安装扩展权限，请先由超级用户执行：
+--     CREATE EXTENSION IF NOT EXISTS pgcrypto;
+--   04_move_textbook_content.sh 的 schema 步骤会先探测该函数是否可用，不满足会直接报错停下。
 
 begin;
 
@@ -230,3 +242,21 @@ create table if not exists public.textbook_books (
 );
 
 commit;
+
+-- ============================================================================
+-- 7. 从向量库搬到业务库的迁移说明（不要在 pgvector 上执行本段）
+-- ============================================================================
+-- 停写后按以下顺序操作，全部核对行数后再删除向量库中的旧表：
+--
+--   1) 向量库导出这 11 张表的数据：
+--      pg_dump -h <pgvector host> -U jeecg_pg -d jeecg_pgvector \
+--        -t review_records -t review_notices -t book_review_assignments \
+--        -t graph_entities -t graph_relations -t graph_meta -t graph_ops -t graph_snapshots \
+--        -t content_documents -t content_document_versions -t textbook_books \
+--        --no-owner --data-only -f textbook_content_data.sql
+--   2) 在业务库执行本脚本（建表 + review_latest 视图）。
+--   3) 导入数据。顺序不能颠倒：review_records 必须先于 review_notices，
+--      因为 review_notices.resolved_record_id 外键引用 review_records(id)。
+--   4) 核对行数一致后，再在向量库删除 review_latest 视图和上述 11 张表。
+-- 数据量与排序不受影响：graph_ops / review_* 的 bigserial 主键在新库中会重新分配，
+-- 应用侧只把它当自增序号，不参与跨库引用。

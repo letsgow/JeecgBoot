@@ -19,11 +19,3 @@ export enum ExceptionEnum {
   //短信验证码次数太多失败code，用于判断是否打开弹窗
   PHONE_SMS_FAIL_CODE = 40002,
 }
-
-export enum ErrorTypeEnum {
-  VUE = 'vue',
-  SCRIPT = 'script',
-  RESOURCE = 'resource',
-  AJAX = 'ajax',
-  PROMISE = 'promise',
-}
