@@ -1,6 +1,14 @@
 <!--知识库添加页面-->
 <template>
   <div class="knowledge">
+    <!--教材知识库已拆分到「教材资源管理 - 教材知识库」独立页面维护-->
+    <a-alert
+      type="info"
+      show-icon
+      closable
+      class="textbook-moved-tip"
+      message="教材知识库已移至「教材资源管理 → 教材知识库」，本页面仅展示普通知识库与记忆库。"
+    />
     <!--查询区域-->
     <div class="jeecg-basic-table-form-container">
       <a-form
@@ -70,7 +78,6 @@
             </div>
             <div class="knowledge-footer-type">
               <a-tag v-if="item.type == 'memory'" color="orange" class="tag-style">记忆库</a-tag>
-              <a-tag v-else-if="item.type == 'textbook'" color="green" class="tag-style">教材知识库</a-tag>
               <a-tag v-else color="blue" class="tag-style">知识库</a-tag>
             </div>
           </div>
@@ -138,6 +145,9 @@
   import AiragKnowledgeDocListModal from './components/AiragKnowledgeDocListModal.vue';
   import Icon from '@/components/Icon';
   import { useMessage } from "@/hooks/web/useMessage";
+
+  /** 教材知识库类型值：该类数据改由「教材资源管理 → 教材知识库」维护，本页不再展示 */
+  const TEXTBOOK_KNOWLEDGE_TYPE = 'textbook';
 
   export default {
     name: 'KnowledgeBaseList',
@@ -209,24 +219,32 @@
 
       /**
        * 重新加载数据
+       *
+       * 教材知识库已拆到「教材资源管理 → 教材知识库」独立页面，本页始终排除教材数据。
+       * 后端列表接口只支持 type 等值过滤，无法表达「排除教材」，因此按后端分页拉取后本地剔除。
        */
       function reload() {
-        let params = {
-          pageNo: pageNo.value,
-          pageSize: pageSize.value,
+        // 一次向后端取足够大的批量，保证本地剔除教材后仍能凑满一页
+        const fetchBatchSize = 500;
+        const params: any = {
+          pageNo: 1,
+          pageSize: fetchBatchSize,
           column: 'createTime',
-          order: 'desc'
+          order: 'desc',
+          ...queryParam,
         };
-        Object.assign(params, queryParam);
-      
+
         list(params).then((res) => {
-          if (res.success) {
-            knowledgeList.value = res.result.records;
-            total.value = res.result.total;
-          } else {
+          if (!res.success) {
             knowledgeList.value = [];
             total.value = 0;
+            return;
           }
+          const allRecords: any[] = res.result.records || [];
+          const displayRecords = allRecords.filter((record) => record.type !== TEXTBOOK_KNOWLEDGE_TYPE);
+          total.value = displayRecords.length;
+          const startIndex = (pageNo.value - 1) * pageSize.value;
+          knowledgeList.value = displayRecords.slice(startIndex, startIndex + pageSize.value);
         });
       }
 
@@ -347,6 +365,11 @@
 
     .jeecg-basic-table-form-container {
       flex-shrink: 0;
+    }
+
+    .textbook-moved-tip {
+      flex-shrink: 0;
+      margin-bottom: 12px;
     }
 
     .knowledge-row {

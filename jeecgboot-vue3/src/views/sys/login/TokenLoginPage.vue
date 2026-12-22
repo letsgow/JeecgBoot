@@ -5,7 +5,7 @@
             <div class="app-loading-dots">
                 <span class="dot dot-spin"><i></i><i></i><i></i><i></i></span>
             </div>
-            <div class="app-loading-title">JeecgBoot</div>
+            <div class="app-loading-title">泛美智能应用平台</div>
         </div>
     </div>
 </template>

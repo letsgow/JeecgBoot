@@ -1,5 +1,5 @@
 export default {
-  footer: { onlinePreview: 'JEECG首页', onlineDocument: '在线文档' },
+  footer: { onlinePreview: '泛美智能应用平台', onlineDocument: '在线文档' },
   header: {
     // user dropdown
     dropdownItemLoginOut: '退出系统',

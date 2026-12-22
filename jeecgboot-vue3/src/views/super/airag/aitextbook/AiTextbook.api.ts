@@ -12,7 +12,7 @@ export enum Api {
   delete = '/airag/app/delete',
   queryById = '/airag/app/queryById',
   queryBathById = '/airag/knowledge/query/batch/byId',
-  chat = '/airag/textbook/chat',
+  chat = '/airag/textbook/chat/complete',
   chunk = '/airag/textbook/chunk',
   knowledgeList = '/airag/knowledge/list',
   sourceList = '/airag/textbook/source/list',

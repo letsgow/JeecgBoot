@@ -33,6 +33,13 @@
       BasicForm,
       BasicModal,
     },
+    props: {
+      /**
+       * 强制指定的知识库类型（如教材知识库页固定为 textbook）。
+       * 传入后隐藏类型选项，新建与编辑都锁定为该类型。
+       */
+      forcedType: { type: String, default: '' },
+    },
     emits: ['success', 'register'],
     setup(props, { emit }) {
       const title = ref<string>('创建知识库');
@@ -54,12 +61,17 @@
         //重置表单
         await resetFields();
         setModalProps({ confirmLoading: false });
+        applyForcedType();
         isUpdate.value = !!data?.isUpdate;
         title.value = isUpdate.value ? '编辑知识库' : '创建知识库';
         if (unref(isUpdate)) {
           let values = await queryById({ id: data.id });
           //update-begin---wangshuai---date:20260414  for：【QQYUN-14932】创建知识库时，可以创建一个分段策略，知识库里面的文档默认使用知识库的分段策略------------
           let record = { ...values.result };
+          // 强制类型优先，避免编辑时把教材知识库改成其他类型
+          if (props.forcedType) {
+            record.type = props.forcedType;
+          }
           // 解析 metadata 中的分段策略
           if (record.metadata) {
             try {
@@ -85,12 +97,31 @@
       });
 
       /**
+       * 按 forcedType 调整表单：锁定默认类型并隐藏类型选项
+       */
+      function applyForcedType() {
+        if (!props.forcedType) {
+          return;
+        }
+        updateSchema({
+          field: 'type',
+          component: 'Input',
+          show: false,
+          defaultValue: props.forcedType,
+        });
+        setFieldsValue({ type: props.forcedType });
+      }
+
+      /**
        * 保存
        */
       async function handleOk() {
         try {
           setModalProps({ confirmLoading: true });
           let values = await validate();
+          if (props.forcedType) {
+            values.type = props.forcedType;
+          }
           //update-begin---wangshuai---date:20260414  for：【QQYUN-14932】创建知识库时，可以创建一个分段策略，知识库里面的文档默认使用知识库的分段策略------------
           // 将分段策略字段打包到 metadata
           const { enableSegment, segmentStrategy, separator, customSeparator, maxSegment, overlap, textRules, strictSegment, ...rest } = values;

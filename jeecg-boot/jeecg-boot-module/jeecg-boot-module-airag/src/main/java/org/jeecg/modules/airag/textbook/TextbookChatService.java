@@ -92,6 +92,10 @@ public class TextbookChatService {
      * @param params 问题、知识库、可选阅读位置
      */
     public SseEmitter ask(TextbookAskParams params) {
+        return ask(params, true);
+    }
+
+    SseEmitter ask(TextbookAskParams params, boolean includeDebugEvents) {
         // 参数或应用配置有误时直接返回错误流，不抛异常触发全局异常处理器二次序列化失败。
         StartedTurn turn;
         try {
@@ -107,7 +111,7 @@ public class TextbookChatService {
             return buildErrorEmitter("无法保存本轮问题，请稍后重试");
         }
         SseEmitter emitter = new SseEmitter(SSE_TIMEOUT_MS);
-        TurnStream stream = new TurnStream(turn, emitter);
+        TurnStream stream = new TurnStream(turn, emitter, includeDebugEvents);
         if (turn.replay() != null) {
             stream.replay();
             return emitter;
@@ -195,6 +199,7 @@ public class TextbookChatService {
     final class TurnStream {
         private final StartedTurn turn;
         private final SseEmitter emitter;
+        private final boolean includeDebugEvents;
         private final StringBuilder partial = new StringBuilder();
         private final Map<String, Object> metadata = new LinkedHashMap<>();
         private final List<Map<String, Object>> tools = new ArrayList<>();
@@ -205,9 +210,19 @@ public class TextbookChatService {
         private TextbookLlmTrace trace;
 
         TurnStream(StartedTurn turn, SseEmitter emitter) {
+            this(turn, emitter, true);
+        }
+
+        TurnStream(StartedTurn turn, SseEmitter emitter, boolean includeDebugEvents) {
             this.turn = turn;
             this.emitter = emitter;
+            this.includeDebugEvents = includeDebugEvents;
             metadata.put("tools", tools);
+        }
+
+        // 仅控制 SSE 输出，实时生成和重放仍需完整轨迹以保存元数据、汇总引用。
+        private void sendDebug(String event, Object data) {
+            if (includeDebugEvents) send(emitter, event, data);
         }
 
         synchronized boolean active() {
@@ -246,7 +261,7 @@ public class TextbookChatService {
         synchronized void intent(Map<String, Object> intent) {
             if (!active()) return;
             metadata.put("intent", intent);
-            send(emitter, "intent", JSON.toJSONString(intent, SerializerFeature.WriteMapNullValue));
+            sendDebug("intent", JSON.toJSONString(intent, SerializerFeature.WriteMapNullValue));
         }
 
         synchronized void partial(String token) {
@@ -271,7 +286,7 @@ public class TextbookChatService {
             Map<String, Object> event = toolEvent(execution, hits);
             if (event == null) return;
             tools.add(event);
-            send(emitter, "tool", event);
+            sendDebug("tool", event);
         }
 
         private void collectCitations(Object hits) {
@@ -337,10 +352,10 @@ public class TextbookChatService {
             ended = true;
             var replay = turn.replay();
             emitSession();
-            if (replay.intent() != null) send(emitter, "intent", replay.intent());
+            if (replay.intent() != null) sendDebug("intent", replay.intent());
             if (replay.tools() != null) replay.tools().forEach(event -> {
                 collectCitations(event.get("hits"));
-                send(emitter, "tool", event);
+                sendDebug("tool", event);
             });
             if (replay.answer() != null) send(emitter, "message", replay.answer());
             Map<String, Object> event = ids();

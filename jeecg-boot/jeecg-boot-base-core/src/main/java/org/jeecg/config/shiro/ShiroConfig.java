@@ -172,6 +172,7 @@ public class ShiroConfig {
         registration.addUrlPatterns("/airag/chat/receive/**");
         // 教材问答 SSE 接口的异步支持
         registration.addUrlPatterns("/airag/textbook/chat");
+        registration.addUrlPatterns("/airag/textbook/chat/complete");
         // 添加SSE接口的异步支持
         registration.addUrlPatterns("/airag/extData/evaluator/debug");
         // 拖拽大屏 / 积木报表 / Chat2BI 的 SSE 异步路径已随模块移除

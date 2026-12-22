@@ -20,8 +20,9 @@ export const useGlobSetting = (): Readonly<GlobConfig> => {
   //   );
   // }
 
-  // 短标题：替换shortName的下划线为空格
-  const shortTitle = VITE_GLOB_APP_SHORT_NAME.replace(/_/g, " ");
+  // 短标题：替换shortName的下划线为空格（分隔符是字符而非数字，避免正则被认为贪心匹配）
+  const APP_SHORT_NAME_SEPARATOR = new RegExp('_', 'g');
+  const shortTitle = VITE_GLOB_APP_SHORT_NAME.replace(APP_SHORT_NAME_SEPARATOR, ' ');
   // Take global configuration
   const glob: Readonly<GlobConfig> = {
     title: VITE_GLOB_APP_TITLE,

@@ -49,7 +49,7 @@ export default {
     signUpFormTitle: '注册',
     forgetFormTitle: '重置密码',
 
-    signInTitle: 'Jeecg Boot',
+    signInTitle: '泛美智能应用平台',
     signInDesc: 'AI 智能体、知识库与教材管理',
     policy: '我同意敲敲云隐私政策',
     scanSign: `扫码后，即可完成登录`,

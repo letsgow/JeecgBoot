@@ -14,8 +14,6 @@ export function useRootSetting() {
 
   const getOpenKeepAlive = computed(() => appStore.getProjectConfig.openKeepAlive);
 
-  const getSettingButtonPosition = computed(() => appStore.getProjectConfig.settingButtonPosition);
-
   const getCanEmbedIFramePage = computed(() => appStore.getProjectConfig.canEmbedIFramePage);
 
   const getPermissionMode = computed(() => appStore.getProjectConfig.permissionMode);
@@ -25,9 +23,6 @@ export function useRootSetting() {
   const getContentMode = computed(() => appStore.getProjectConfig.contentMode);
 
   const getUseOpenBackTop = computed(() => appStore.getProjectConfig.useOpenBackTop);
-
-  const getShowSettingButton = computed(() => appStore.getProjectConfig.showSettingButton);
-
 
   const getShowFooter = computed(() => appStore.getProjectConfig.showFooter);
 
@@ -42,8 +37,6 @@ export function useRootSetting() {
   const getColorWeak = computed(() => appStore.getProjectConfig.colorWeak);
 
   const getGrayMode = computed(() => appStore.getProjectConfig.grayMode);
-  // 代码逻辑说明: 【QQYUN-10952】AI助手支持通过设置来配置是否显示
-  const getAiIconShow = computed(() => appStore.getProjectConfig.aiIconShow);
   const getLockTime = computed(() => appStore.getProjectConfig.lockTime);
 
   const getShowDarkModeToggle = computed(() => appStore.getProjectConfig.showDarkModeToggle);
@@ -62,7 +55,6 @@ export function useRootSetting() {
   return {
     setRootSetting,
 
-    getSettingButtonPosition,
     getFullContent,
     getColorWeak,
     getGrayMode,
@@ -75,7 +67,6 @@ export function useRootSetting() {
     getShowBreadCrumb,
     getShowBreadCrumbIcon,
     getUseOpenBackTop,
-    getShowSettingButton,
     getShowFooter,
     getContentMode,
     getLockTime,
@@ -83,6 +74,5 @@ export function useRootSetting() {
     getDarkMode,
     setDarkMode,
     getShowDarkModeToggle,
-    getAiIconShow,
   };
 }

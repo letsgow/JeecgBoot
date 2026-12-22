@@ -38,8 +38,6 @@ export function useHeaderSetting() {
 
   const getHeaderBgColor = computed(() => appStore.getHeaderSetting.bgColor);
 
-  const getShowSearch = computed(() => appStore.getHeaderSetting.showSearch);
-
   const getUseLockPage = computed(() => appStore.getHeaderSetting.useLockPage);
 
   const getShowFullScreen = computed(() => appStore.getHeaderSetting.showFullScreen);
@@ -67,7 +65,6 @@ export function useHeaderSetting() {
   return {
     setHeaderSetting,
 
-    getShowSearch,
     getHeaderTheme,
     getUseLockPage,
     getShowFullScreen,

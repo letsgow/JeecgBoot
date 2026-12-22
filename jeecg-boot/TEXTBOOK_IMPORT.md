@@ -125,7 +125,9 @@ HTTP 暂存接口的 `uploadGraph/list/clear/build` 支持可选 `textbookId`。
 
 注意：`airag_app.model_id` 必须指向**已激活**的 LLM 记录。若模型未激活，`AIChatHandler.chat` 会静默回退到 yml 默认模型并报 `Model not exist`。
 
-### 调试接口
+### 教材问答接口
+
+网页使用 `POST /airag/textbook/chat`（原 `/chat/simple`），仅返回 `session`、`message`、`done`、`error`。调试面板使用 `POST /airag/textbook/chat/complete`，额外返回 `intent` 和 `tool`。两个接口的参数、检索、会话、引用和重放逻辑相同。
 
 ```
 POST /airag/textbook/chat
@@ -143,7 +145,7 @@ data:{"sessionId":"服务端生成的会话ID","turnId":"question-001","turnInde
 
 调用方保存该 `sessionId`，后续追问传回它，刷新时用它和 `userId` 查询历史。显式传入非空 ID 时，会话必须已存在；未知、已删除或不属于该用户的 ID 返回 `40401`，不会自动创建。需要使用自定义 ID 时，仍通过下节的 `session/open` 创建。
 
-SSE 事件：`session`（sessionId、turnId、turnIndex）、`intent`（语义分类结果）、`tool`（工具调用轨迹）、`message`（回答片段）、`done`（生成完成）、`error`（错误）。`requestId` 是同一会话内的提问幂等标识，新的问题使用新值，重试须同时复用 `sessionId` 和 `requestId`；省略 `requestId` 时服务端生成。
+完整接口 `/chat/complete` 的 SSE 事件：`session`（sessionId、turnId、turnIndex）、`intent`（语义分类结果）、`tool`（工具调用轨迹）、`message`（回答片段）、`done`（生成完成）、`error`（错误）。`requestId` 是同一会话内的提问幂等标识，新的问题使用新值，重试须同时复用 `sessionId` 和 `requestId`；省略 `requestId` 时服务端生成。
 
 **首次响应丢失的处理**：每次空 `sessionId` 请求都会创建新会话，即使 `requestId` 相同也不会跨会话去重。需要首轮可幂等重试时，先通过 `session/open` 取得并保存会话 ID，再用固定的 `sessionId + requestId` 调用 `/chat`；自定义 ID 还可用于幂等重试 `session/open`。
 

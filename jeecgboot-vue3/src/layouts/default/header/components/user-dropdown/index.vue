@@ -13,12 +13,10 @@
       <Menu @click="handleMenuClick">
         <MenuItem itemKey="account" :text="t('layout.header.dropdownItemSwitchAccount')" icon="ant-design:setting-outlined" />
         <MenuItem itemKey="password" :text="t('layout.header.dropdownItemSwitchPassword')" icon="ant-design:edit-outlined" />
-        <MenuItem itemKey="depart" :text="t('layout.header.dropdownItemSwitchDepart')" icon="ant-design:cluster-outlined" />
         <MenuItem itemKey="logout" :text="t('layout.header.dropdownItemLoginOut')" icon="ion:power-outline" />
       </Menu>
     </template>
   </Dropdown>
-  <DepartSelect ref="loginSelectRef" />
   <UpdatePassword v-if="passwordVisible" ref="updatePasswordRef" />
 </template>
 <script lang="ts">
@@ -39,14 +37,13 @@
   import { getFileAccessHttpUrl } from '/@/utils/common/compUtils';
   import { getRefPromise } from '/@/utils/index';
 
-  type MenuEvent = 'logout' | 'depart' | 'password' | 'account';
+  type MenuEvent = 'logout' | 'password' | 'account';
   export default defineComponent({
     name: 'UserDropdown',
     components: {
       Dropdown,
       Menu,
       MenuItem: createAsyncComponent(() => import('./DropMenuItem.vue')),
-      DepartSelect: createAsyncComponent(() => import('./DepartSelect.vue')),
       UpdatePassword: createAsyncComponent(() => import('./UpdatePassword.vue')),
     },
     props: {
@@ -73,19 +70,11 @@
         }
       });
 
-      /**
-       * 多部门弹窗逻辑
-       */
-      const loginSelectRef = ref();
       //  login out
       function handleLoginOut() {
         userStore.confirmLoginOut();
       }
 
-      // 切换部门
-      function updateCurrentDepart() {
-        loginSelectRef.value.show();
-      }
       // 修改密码
       const updatePasswordRef = ref();
       // 代码逻辑说明: 【QQYUN-6333】空路由问题—首次访问资源太大
@@ -98,9 +87,6 @@
         switch (e.key) {
           case 'logout':
             handleLoginOut();
-            break;
-          case 'depart':
-            updateCurrentDepart();
             break;
           case 'password':
             updatePassword();
@@ -118,7 +104,6 @@
         getUserInfo,
         getAvatarUrl,
         handleMenuClick,
-        loginSelectRef,
         updatePasswordRef,
         passwordVisible,
       };
