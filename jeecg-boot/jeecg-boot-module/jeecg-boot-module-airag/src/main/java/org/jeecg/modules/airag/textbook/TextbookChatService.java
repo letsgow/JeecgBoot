@@ -6,6 +6,7 @@ import com.alibaba.fastjson.serializer.SerializerFeature;
 import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.model.output.FinishReason;
+import dev.langchain4j.model.output.TokenUsage;
 import dev.langchain4j.service.tool.ToolExecution;
 import dev.langchain4j.service.tool.ToolExecutor;
 import lombok.extern.slf4j.Slf4j;
@@ -92,15 +93,21 @@ public class TextbookChatService {
      * @param params 问题、知识库、可选阅读位置
      */
     public SseEmitter ask(TextbookAskParams params) {
-        return ask(params, true);
+        return ask(params, null);
     }
 
-    SseEmitter ask(TextbookAskParams params, boolean includeDebugEvents) {
+    SseEmitter askAuthenticated(TextbookAskParams params, TextbookAgentResolver.ResolvedAgent agent) {
+        return ask(params, java.util.Objects.requireNonNull(agent));
+    }
+
+    private SseEmitter ask(TextbookAskParams params, TextbookAgentResolver.ResolvedAgent authorizedAgent) {
+        boolean portal = authorizedAgent != null;
         // 参数或应用配置有误时直接返回错误流，不抛异常触发全局异常处理器二次序列化失败。
         StartedTurn turn;
         try {
             validateParams(params);
-            turn = sessionService.begin(params.getSessionId(), params.getUserId(), params.getAppId(),
+            turn = portal ? sessionService.beginAuthenticated(params)
+                    : sessionService.begin(params.getSessionId(), params.getUserId(), params.getAppId(),
                     params.getKnowledgeId(), params.getRequestId(), params.getQuestion());
         } catch (TextbookSessionException e) {
             return buildErrorEmitter(Map.of("code", e.getCode(), "message", e.getMessage()));
@@ -111,7 +118,7 @@ public class TextbookChatService {
             return buildErrorEmitter("无法保存本轮问题，请稍后重试");
         }
         SseEmitter emitter = new SseEmitter(SSE_TIMEOUT_MS);
-        TurnStream stream = new TurnStream(turn, emitter, includeDebugEvents);
+        TurnStream stream = new TurnStream(turn, emitter, !portal);
         if (turn.replay() != null) {
             stream.replay();
             return emitter;
@@ -121,24 +128,25 @@ public class TextbookChatService {
         emitter.onCompletion(() -> stream.finish(null, "连接已关闭，本轮回答未完成"));
         stream.emitSession();
         try {
-            executor.execute(() -> runAsk(params, stream));
+            executor.execute(() -> runAsk(params, stream, authorizedAgent));
         } catch (RuntimeException e) {
             stream.finish(null, "服务繁忙，本轮未能开始生成");
         }
         return emitter;
     }
 
-    private void runAsk(TextbookAskParams params, TurnStream stream) {
+    private void runAsk(TextbookAskParams params, TurnStream stream, TextbookAgentResolver.ResolvedAgent authorizedAgent) {
         try {
             if (!stream.active()) return;
             // 远端模型与提示词全部来自应用配置，与 AI 应用模块取用方式一致。
-            TextbookAgentResolver.ResolvedAgent agent = agentResolver.resolve(params.getAppId());
+            var agent = authorizedAgent != null ? authorizedAgent : agentResolver.resolve(params.getAppId());
+            stream.bind(agent.textbookId());
             if (!stream.active()) return;
             // 回调是异步的，连接由终态统一关闭，不能在 start() 返回时关闭。
             TextbookImportService service = openImportService(params.getKnowledgeId());
             if (!stream.attach(service)) return;
             // 1. 仅以本轮问题做语义分类；上下文依赖标记随 intent 传递，暂不用于控制任何行为。
-            Map<String, Object> intent = intentClassifier.classify(agent.modelId(), params.getQuestion());
+            Map<String, Object> intent = intentClassifier.classify(agent.modelId(), params.getQuestion(), stream::intentUsage);
             if (!stream.active()) return;
             stream.intent(intent);
 
@@ -171,6 +179,7 @@ public class TextbookChatService {
             if (!stream.active()) return;
             aiChatHandler.chat(agent.modelId(), messages, chatParams)
                     .onPartialResponse(stream::partial)
+                    .onIntermediateResponse(response -> stream.intermediateUsage(response.tokenUsage()))
                     .onToolExecuted(execution -> stream.tool(execution, reportedHits.getAndSet(null)))
                     .onCompleteResponse(response -> {
                         String answer = response.aiMessage() == null ? null : response.aiMessage().text();
@@ -178,7 +187,7 @@ public class TextbookChatService {
                         String error = reason == null || reason == FinishReason.STOP ? null
                                 : reason == FinishReason.LENGTH ? "回答达到模型长度上限，未完整生成" : "模型未正常完成回答";
                         if (error == null && (answer == null || answer.isBlank())) error = "模型未返回有效回答";
-                        stream.finish(answer, error);
+                        stream.finish(answer, error, response.tokenUsage());
                     })
                     .onError(error -> {
                         log.error("教材问答模型调用失败", error);
@@ -205,6 +214,9 @@ public class TextbookChatService {
         private final List<Map<String, Object>> tools = new ArrayList<>();
         private final Map<String, Map<String, Object>> citationHits = new LinkedHashMap<>();
         private boolean ended;
+        private TokenUsage classification;
+        private TokenUsage intermediate;
+        private boolean missingIntermediate;
         private TextbookImportService resource;
         /** 模型输入追踪；为 null 表示本次关闭了追踪。 */
         private TextbookLlmTrace trace;
@@ -218,6 +230,27 @@ public class TextbookChatService {
             this.emitter = emitter;
             this.includeDebugEvents = includeDebugEvents;
             metadata.put("tools", tools);
+            metadata.put("platformType", null);
+            metadata.put("textbookId", null);
+        }
+
+        synchronized void bind(String textbookId) {
+            if (!ended) metadata.put("textbookId", textbookId);
+        }
+
+        synchronized void intentUsage(TokenUsage usage) {
+            if (!ended) classification = usage;
+        }
+
+        synchronized void intermediateUsage(TokenUsage usage) {
+            if (ended) return;
+            missingIntermediate |= !completeUsage(usage);
+            intermediate = TokenUsage.sum(intermediate, usage);
+        }
+
+        private boolean completeUsage(TokenUsage usage) {
+            return usage != null && usage.inputTokenCount() != null && usage.outputTokenCount() != null
+                    && usage.totalTokenCount() != null;
         }
 
         // 仅控制 SSE 输出，实时生成和重放仍需完整轨迹以保存元数据、汇总引用。
@@ -306,9 +339,19 @@ public class TextbookChatService {
                     .limit(8).map(TextbookToolBuilder::identifyHit).toList();
         }
 
-        synchronized void finish(String answer, String error) {
+        void finish(String answer, String error) {
+            finish(answer, error, null);
+        }
+
+        synchronized void finish(String answer, String error, TokenUsage answerUsage) {
             if (ended) return;
             ended = true;
+            // LangChain4j 的最终响应已累计工具轮次，仅中断时使用已返回的中间用量。
+            TokenUsage usage = TokenUsage.sum(classification, answerUsage == null ? intermediate : answerUsage);
+            metadata.put("inputTokens", usage == null ? null : usage.inputTokenCount());
+            metadata.put("outputTokens", usage == null ? null : usage.outputTokenCount());
+            metadata.put("totalTokens", usage == null ? null : usage.totalTokenCount());
+            metadata.put("usageComplete", !missingIntermediate && completeUsage(classification) && completeUsage(answerUsage));
             String body = answer == null ? partial.toString() : answer;
             if (error == null && System.currentTimeMillis() >= turn.deadlineMillis()) error = "本轮回答超时，请重新提问";
             Path traceFile = null;

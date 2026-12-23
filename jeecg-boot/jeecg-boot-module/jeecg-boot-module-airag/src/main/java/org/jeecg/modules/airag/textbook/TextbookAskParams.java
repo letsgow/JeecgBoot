@@ -17,7 +17,7 @@ public class TextbookAskParams {
     private String requestId;
     /** 用户问题，必填。 */
     private String question;
-    /** 目标知识库 ID，必填。 */
+    /** 目标知识库 ID；网页问答可不传，由应用绑定的知识库决定，调试接口仍必填。 */
     private String knowledgeId;
     /** 教材 agent 对应的 AI 应用 ID，决定远端模型与提示词，必填。 */
     private String appId;

@@ -114,6 +114,27 @@ class TextbookSessionServiceTest {
     }
 
     @Test
+    void portalChecksOwnerBeforeReplayAndRejectsAnonymousSessions() {
+        var params = new TextbookAskParams();
+        params.setUserId("123");
+        params.setAppId(APP_ID);
+        params.setKnowledgeId(KNOWLEDGE_ID);
+        params.setQuestion("教材问题");
+        params.setRequestId("req");
+        StartedTurn turn = service.beginAuthenticated(params);
+        assertEquals("123", turn.session().userId());
+        assertTrue(service.finish(turn, "回答", null, null));
+        params.setSessionId(turn.session().sessionId());
+        assertEquals("回答", service.beginAuthenticated(params).replay().answer());
+        params.setUserId("456");
+        assertEquals(40401, assertThrows(TextbookSessionException.class, () -> service.beginAuthenticated(params)).getCode());
+        service.open(SESSION_ID, "", APP_ID, KNOWLEDGE_ID);
+        params.setSessionId(SESSION_ID);
+        assertEquals(40401, assertThrows(TextbookSessionException.class, () -> service.beginAuthenticated(params)).getCode());
+        assertEquals(2, store.messageCount());
+    }
+
+    @Test
     void beginRejectsChangedKnowledgeBaseOrApplication() {
         service.open(SESSION_ID, USER_ID, APP_ID, KNOWLEDGE_ID);
 
@@ -194,7 +215,15 @@ class TextbookSessionServiceTest {
         Map<String, Object> metadata = new LinkedHashMap<>();
         metadata.put("intent", Map.of("category", "GENERAL"));
         metadata.put("tools", List.of(Map.of("toolName", "search")));
+        metadata.put("textbookId", "8772098305053106177");
+        metadata.put("platformType", null);
+        metadata.put("totalTokens", 61);
         assertTrue(service.finish(turn, "导数是变化率", metadata, null));
+        var stored = com.alibaba.fastjson.JSON.parseObject(store.messages.get(1).getMetadataJson());
+        assertEquals("8772098305053106177", stored.get("textbookId"));
+        assertTrue(stored.containsKey("platformType"));
+        assertNull(stored.get("platformType"));
+        assertEquals(61, stored.getIntValue("totalTokens"));
 
         HistoryPage page = service.history(SESSION_ID, USER_ID, null, 20);
         assertEquals(1, page.total());

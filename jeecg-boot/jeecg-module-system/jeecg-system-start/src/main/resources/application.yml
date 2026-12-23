@@ -12,3 +12,14 @@ spring:
     import: optional:classpath:config/application-liteflow.yml
   profiles:
     active: '@profile.name@'
+
+# 教材学习 Token 的 RS256 验签公钥，各环境共用。仅保留公开字段。
+FM_STUDY_RSA_PUBLIC_JWK: |-
+  {
+    "kty": "RSA",
+    "kid": "fragment2024",
+    "alg": "RS256",
+    "use": "sig",
+    "e": "AQAB",
+    "n": "habsEuEGDrSZV2R7QFFrjnFufT86lii-DMvXU37zNMw9g66f4HVXL3t7hATcoa0zbzQqRyN7hrp3fEx25e7-MG9_9P58wjHs5_M1ujssV_FVaqSJoCOOW0eqSJdRM3A0XWjCTY7T9wcE_LyfToAskd-k4iWzaqUhG7uJ9L66WdsqGbarc7kUZFWmBmxmpu0U5yfgIMOSMzjEOKHt5AI0uYTnbrD1zQWhw_In1SlJ7hleRm0RUX-f_4eTuUB_U8-xLM2nVw4NwOwLv9tdeKOlkukmB_Y-f97UH0qY4BRb_YmJzTj0nJO1S7Lc3XXG2zA1WChwINM-Dql71VXXHD6Y1w"
+  }

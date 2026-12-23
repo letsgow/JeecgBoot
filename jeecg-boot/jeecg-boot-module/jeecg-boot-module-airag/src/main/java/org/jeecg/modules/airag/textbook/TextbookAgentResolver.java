@@ -8,6 +8,10 @@ import org.jeecg.modules.airag.app.mapper.AiragAppMapper;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+
 /**
  * 把教材 agent 对应的 AI 应用解析成远端模型与提示词。
  *
@@ -35,13 +39,64 @@ public class TextbookAgentResolver {
         if (app == null) {
             throw new JeecgBootException("教材应用不存在：" + appId);
         }
+        return resolve(app, parseMetadata(app.getMetadata()));
+    }
+
+    /**
+     * 权限和模型配置使用同一份应用快照。
+     *
+     * <p>网页问答由应用绑定的知识库决定本轮知识库：请求未传 knowledgeId 时取绑定的第一个有效 ID，
+     * 传了则必须包含在绑定范围内。</p>
+     */
+    Optional<ResolvedStudy> resolveStudy(String appId, String textbookId, String knowledgeId) {
+        if (appId == null || !appId.matches("[0-9]{1,32}") || oConvertUtils.isEmpty(textbookId)) {
+            return Optional.empty();
+        }
+        AiragApp app = airagAppMapper.getByIdIgnoreTenant(appId);
+        if (app == null) return Optional.empty();
+        List<String> boundKnowledgeIds = boundKnowledgeIds(app.getKnowledgeIds());
+        if (boundKnowledgeIds.isEmpty()) return Optional.empty();
+        String resolvedKnowledgeId;
+        if (oConvertUtils.isEmpty(knowledgeId)) {
+            resolvedKnowledgeId = boundKnowledgeIds.get(0);
+        } else {
+            String requestedKnowledgeId = knowledgeId.trim();
+            if (!boundKnowledgeIds.contains(requestedKnowledgeId)) return Optional.empty();
+            resolvedKnowledgeId = requestedKnowledgeId;
+        }
+        JSONObject metadata = parseMetadata(app.getMetadata());
+        String boundTextbookId = metadata == null ? null : metadata.getString("textbookId");
+        if (!oConvertUtils.isEmpty(boundTextbookId) && !textbookId.equals(boundTextbookId.trim())) return Optional.empty();
+        String resolvedTextbookId = oConvertUtils.isEmpty(boundTextbookId) ? textbookId : boundTextbookId.trim();
+        return Optional.of(new ResolvedStudy(resolve(app, metadata, resolvedTextbookId), resolvedKnowledgeId));
+    }
+
+    /** 应用知识库支持逗号分隔的多个 ID，忽略历史数据里的空白字符。 */
+    private List<String> boundKnowledgeIds(String knowledgeIds) {
+        List<String> result = new ArrayList<>();
+        if (oConvertUtils.isEmpty(knowledgeIds)) {
+            return result;
+        }
+        for (String boundId : knowledgeIds.split(",")) {
+            String trimmed = boundId.trim();
+            if (trimmed.matches("[0-9]{1,32}")) {
+                result.add(trimmed);
+            }
+        }
+        return result;
+    }
+
+    private ResolvedAgent resolve(AiragApp app, JSONObject metadata) {
+        return resolve(app, metadata, metadata == null ? null : metadata.getString("textbookId"));
+    }
+
+    private ResolvedAgent resolve(AiragApp app, JSONObject metadata, String textbookId) {
         if (oConvertUtils.isEmpty(app.getModelId())) {
             throw new JeecgBootException("教材应用未配置模型，请在应用设置中选择远端模型：" + app.getName());
         }
-        JSONObject metadata = parseMetadata(app.getMetadata());
         return new ResolvedAgent(app.getId(), app.getModelId(), app.getPrompt(),
                 readDouble(metadata, "temperature"), readDouble(metadata, "topP"),
-                readInteger(metadata, "maxTokens"));
+                readInteger(metadata, "maxTokens"), textbookId);
     }
 
     /** metadata 是应用保存的采样参数 JSON，缺失或非法时按未配置处理。 */
@@ -89,6 +144,13 @@ public class TextbookAgentResolver {
      * @param maxTokens   最大输出长度，可为空
      */
     public record ResolvedAgent(String appId, String modelId, String prompt,
-                                Double temperature, Double topP, Integer maxTokens) {
+                                Double temperature, Double topP, Integer maxTokens, String textbookId) {
+        public ResolvedAgent(String appId, String modelId, String prompt, Double temperature, Double topP, Integer maxTokens) {
+            this(appId, modelId, prompt, temperature, topP, maxTokens, null);
+        }
+    }
+
+    /** 网页问答鉴权结果：解析出的应用配置及本轮实际使用的知识库 ID。 */
+    record ResolvedStudy(ResolvedAgent agent, String knowledgeId) {
     }
 }

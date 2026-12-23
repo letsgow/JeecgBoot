@@ -89,6 +89,13 @@ spring:
           merge-sql: false
           slow-sql-millis: 5000
       datasource:
+        # 第三方教材库：使用仅有 fm_textbook 查询权限的账号
+        textbook:
+          lazy: true
+          driver-class-name: com.mysql.cj.jdbc.Driver
+          url: jdbc:mysql://182.151.20.35:3306/fm_cloud_prd?characterEncoding=UTF-8
+          username: fm_cloud_prd
+          password: wyH29%shck98N12t
         master:
           url: jdbc:postgresql://39.108.97.75:5432/jeecg_boot?stringtype=unspecified&currentSchema=public&sslmode=prefer&connectTimeout=30&socketTimeout=180&tcpKeepAlive=true
           username: fmai
