@@ -7,7 +7,6 @@ import com.alibaba.fastjson.JSONObject;
 import com.aliyuncs.exceptions.ClientException;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
-import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.core.toolkit.CollectionUtils;
@@ -17,13 +16,11 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang.StringUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.shiro.SecurityUtils;
-import org.apache.shiro.UnavailableSecurityManagerException;
-import org.jeecg.common.api.dto.message.MessageDTO;
 import org.jeecg.common.api.vo.Result;
 import org.jeecg.common.config.TenantContext;
 import org.jeecg.common.constant.CacheConstant;
 import org.jeecg.common.constant.CommonConstant;
-import org.jeecg.common.constant.FillRuleConstant;
+import org.jeecg.modules.system.rule.OrgCodeRule;
 import org.jeecg.common.constant.SymbolConstant;
 import org.jeecg.common.constant.PasswordConstant;
 import org.jeecg.common.constant.enums.*;
@@ -37,7 +34,6 @@ import org.jeecg.common.util.encryption.AesEncryptUtil;
 import org.jeecg.config.JeecgBaseConfig;
 import org.jeecg.config.mybatis.MybatisPlusSaasConfig;
 import org.jeecg.modules.base.service.BaseCommonService;
-import org.jeecg.modules.message.handle.impl.SystemSendMsgHandle;
 import org.jeecg.modules.system.entity.*;
 import org.jeecg.modules.system.mapper.*;
 import org.jeecg.modules.system.model.SysLoginModel;
@@ -49,7 +45,6 @@ import org.jeecg.modules.system.vo.*;
 import org.jeecg.modules.system.vo.lowapp.AppExportUserVo;
 import org.jeecg.modules.system.vo.lowapp.DepartAndUserInfo;
 import org.jeecg.modules.system.vo.lowapp.DepartInfo;
-import org.jeecg.modules.system.vo.lowapp.UpdateDepartInfo;
 import org.jeecgframework.poi.excel.ExcelImportUtil;
 import org.jeecgframework.poi.excel.def.NormalExcelConstants;
 import org.jeecgframework.poi.excel.entity.ExportParams;
@@ -57,11 +52,9 @@ import org.jeecgframework.poi.excel.entity.ImportParams;
 import org.jeecgframework.poi.excel.view.JeecgEntityExcelView;
 import org.jetbrains.annotations.Nullable;
 import org.springframework.beans.BeanUtils;
-import org.springframework.beans.factory.NoSuchBeanDefinitionException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.Cacheable;
-import org.springframework.context.annotation.Lazy;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -123,8 +116,6 @@ public class SysUserServiceImpl extends ServiceImpl<SysUserMapper, SysUser> impl
 	private SysUserPositionMapper sysUserPositionMapper;
 	@Autowired
 	private SysPositionMapper sysPositionMapper;
-	@Autowired
-	private SystemSendMsgHandle systemSendMsgHandle;
 	
 	@Autowired
 	private ISysThirdAccountService sysThirdAccountService;
@@ -440,21 +431,19 @@ public class SysUserServiceImpl extends ServiceImpl<SysUserMapper, SysUser> impl
 				if (CollectionUtils.isNotEmpty(list)) {
 					roleIndex = list.get(0);
 				}else{
-				   //2.用户没有配置，再查询 角色ROLE级别 的所有首页配置
+					List<String> roles = sysUserRoleMapper.getRoleByUserName(username);
+					// 无角色时不能省略 IN 条件继续查询，否则会选中其他角色的首页。
+					if (CollectionUtil.isEmpty(roles)) {
+						return sysRoleIndexService.queryDefaultIndex();
+					}
 					LambdaQueryWrapper<SysRoleIndex> routeIndexQuery = new LambdaQueryWrapper<>();
 					//角色首页状态0：未开启  1：开启
 					routeIndexQuery.eq(SysRoleIndex::getStatus, CommonConstant.STATUS_1);
 					//角色所有首页配置
 					routeIndexQuery.eq(SysRoleIndex::getRelationType, CommonConstant.HOME_RELATION_ROLE);
-					//当前用户角色
-					List<String> roles = sysUserRoleMapper.getRoleByUserName(username);
 					String componentUrl = RoleIndexConfigEnum.getIndexByRoles(roles);
 					roleIndex = new SysRoleIndex(componentUrl);
-					//用户所有角色
-					// 代码逻辑说明: [QQYUN-13187]【新用户登录报错】没有添加角色时 报错
-					if(CollectionUtil.isNotEmpty(roles)){
-						routeIndexQuery.in(SysRoleIndex::getRoleCode, roles);
-					}
+					routeIndexQuery.in(SysRoleIndex::getRoleCode, roles);
 					//优先级正序排序
 					routeIndexQuery.orderByAsc(SysRoleIndex::getPriority);
 					list = sysRoleIndexService.list(routeIndexQuery);
@@ -1212,8 +1201,6 @@ public class SysUserServiceImpl extends ServiceImpl<SysUserMapper, SysUser> impl
         packUserMapper.delete(packUserQuery);
     }
 
-
-
 	@Override
 	public void batchEditUsers(JSONObject json) {
 		String userIds = json.getString("userIds");
@@ -1314,171 +1301,6 @@ public class SysUserServiceImpl extends ServiceImpl<SysUserMapper, SysUser> impl
 		return departAndUserInfo;
 	}
 
-	@Override
-	public UpdateDepartInfo getUpdateDepartInfo(String departId) {
-		SysDepart depart = sysDepartMapper.selectById(departId);
-		if(depart!=null){
-			UpdateDepartInfo info = new UpdateDepartInfo(depart);
-			List<SysDepart> subList = sysDepartMapper.queryDeptByPid(departId);
-			if(subList!=null && subList.size()>0){
-				info.setHasSub(true);
-			}
-			//获取部门负责人信息
-			LambdaQueryWrapper<SysUser> query = new LambdaQueryWrapper<SysUser>()
-					.eq(SysUser::getUserIdentity, 2)
-					.like(SysUser::getDepartIds, depart.getId());
-			List<SysUser> userList = this.baseMapper.selectList(query);
-			if(userList!=null && userList.size()>0){
-				List<String> idList = userList.stream().map(i -> i.getId()).collect(Collectors.toList());
-				info.setChargePersonList(idList);
-			}
-			return info;
-		}
-		return null;
-	}
-
-	@Override
-	public void doUpdateDepartInfo(UpdateDepartInfo info) {
-		String departId = info.getDepartId();
-		SysDepart depart = sysDepartMapper.selectById(departId);
-		if(depart!=null){
-			//修改部门信息-上级和部门名称
-			if(!depart.getParentId().equals(info.getParentId())){
-				String pid = info.getParentId();
-				SysDepart parentDepart = sysDepartMapper.selectById(pid);
-				if(parentDepart!=null){
-					String orgCode = getNextOrgCode(pid);
-					depart.setOrgCode(orgCode);
-					depart.setParentId(pid);
-				}
-			}
-			depart.setDepartName(info.getDepartName());
-			sysDepartMapper.updateById(depart);
-			//先查询这个部门的负责人
-			List<SysUser> departChargeUsers = queryDepartChargePersons(departId);
-			List<String> departChargeUserIdList = departChargeUsers.stream().map(i -> i.getId()).collect(Collectors.toList());
-			//修改部门负责人
-			List<String> userIdList = info.getChargePersonList();
-			if(userIdList!=null && userIdList.size()>0){
-				for(String userId: userIdList){
-					SysUser user = this.baseMapper.selectById(userId);
-					if(user!=null){
-						departChargeUserIdList.remove(user.getId());
-						user.setUserIdentity(2);
-						String departIds = user.getDepartIds();
-						if(oConvertUtils.isEmpty(departIds)){
-							user.setDepartIds(departId);
-						}else{
-							List<String> list = new ArrayList<String>(Arrays.asList(departIds.split(",")));
-							if(list.indexOf(departId)>=0){
-								continue;
-							}else{
-								list.add(departId);
-								String newDepartIds = String.join(",", list);
-								user.setDepartIds(newDepartIds);
-							}
-						}
-						this.baseMapper.updateById(user);
-					}
-				}
-			// 代码逻辑说明: 部门负责人不能被删除------------
-				this.removeDepartmentManager(departChargeUserIdList,departChargeUsers,departId);
-			}else{
-				if(CollectionUtil.isNotEmpty(departChargeUsers)){
-					//前端传过来用户列表id为空，说明数据库的负责部门人员均需要删除
-					this.removeDepartmentManager(departChargeUserIdList,departChargeUsers,departId);
-				}
-				
-			}
-		}
-	}
-
-	private List<SysUser> queryDepartChargePersons(String departId){
-    	List<SysUser> result = new ArrayList<>();
-		// 代码逻辑说明: 部门负责人不能被删除------------
-		LambdaQueryWrapper<SysUser> userQuery = new LambdaQueryWrapper<>();
-		userQuery.like(SysUser::getDepartIds,departId);
-		List<SysUser> userList = userMapper.selectList(userQuery);
-		if(userList!=null && userList.size()>0){
-			for(SysUser user: userList){
-				Integer identity = user.getUserIdentity();
-				String deps = user.getDepartIds();
-				if(identity!=null && identity==2){
-					if(oConvertUtils.isNotEmpty(deps)){
-						if(deps.indexOf(departId)>=0){
-							result.add(user);
-						}
-					}
-				}
-			}
-		}
-    	return result;
-	}
-	
-	/**
-	 * 变更父级部门 修改编码
-	 * @param parentId
-	 * @return
-	 */
-	private String getNextOrgCode(String parentId){
-		JSONObject formData = new JSONObject();
-		formData.put("parentId",parentId);
-		String[] codeArray = (String[]) FillRuleUtil.executeRule(FillRuleConstant.DEPART, formData);
-		return codeArray[0];
-	}
-
-	@Override
-	public void changeDepartChargePerson(JSONObject json) {
-		String userId = json.getString("userId");
-		String departId = json.getString("departId");
-		boolean status  = json.getBoolean("status");
-		SysUser user = this.getById(userId);
-		if(user!=null){
-			String ids = user.getDepartIds();
-			if(status==true){
-				//设置部门负责人
-				if(oConvertUtils.isEmpty(ids)){
-					//设置为上级
-					user.setUserIdentity(CommonConstant.USER_IDENTITY_2);
-					user.setDepartIds(departId);
-				}else{
-					List<String> list = new ArrayList<String>(Arrays.asList(ids.split(",")));
-					if(list.indexOf(departId)>=0){
-						//啥也不干
-					}else{
-						list.add(departId);
-						String newIds = String.join(",", list);
-						//设置为上级
-						user.setUserIdentity(CommonConstant.USER_IDENTITY_2);
-						user.setDepartIds(newIds);
-					}
-				}
-			}else{
-				// 取消负责人
-				if(oConvertUtils.isNotEmpty(ids)){
-					List<String> list = new ArrayList<String>();
-					for(String temp: ids.split(",")){
-						if(oConvertUtils.isEmpty(temp)){
-							continue;
-						}
-						if(!temp.equals(departId)){
-							list.add(temp);
-						}
-					}
-					String newIds = "";
-					if(list.size()>0){
-						newIds = String.join(",", list);
-					}else{
-						//负责部门为空时，说明已经是普通用户
-						user.setUserIdentity(CommonConstant.USER_IDENTITY_1);
-					}
-					user.setDepartIds(newIds);
-				}
-			}
-			this.updateById(user);
-		}
-	}
-
 	/**
 	 * 找上级部门
 	 * @param depart
@@ -1495,26 +1317,6 @@ public class SysUserServiceImpl extends ServiceImpl<SysUserMapper, SysUser> impl
 		}
 	}
 	
-	@Override
-	@Transactional(rollbackFor = Exception.class)
-	@CacheEvict(value={CacheConstant.SYS_USERS_CACHE}, allEntries=true)
-	public void editTenantUser(SysUser sysUser, String tenantId, String departs, String roles) {
-		SysUser user = new SysUser();
-		user.setWorkNo(sysUser.getWorkNo());
-		user.setId(sysUser.getId());
-		this.updateById(user);
-		// 代码逻辑说明: 【QQYUN-5251】人员与部门：部门删除不掉------------
-		if(oConvertUtils.isEmpty(departs)){
-			//直接删除用户下的的租户部门
-			sysUserDepartMapper.deleteUserDepart(user.getId(),tenantId);
-		}else{
-			//修改租户用户下的部门
-			this.updateTenantDepart(user, tenantId, departs);
-		}
-		//修改用户下的职位
-		this.editUserPosition(sysUser.getId(),sysUser.getPost());
-	}
-
 	/**
 	 * 修改账号状态
 	 * @param id 账号id
@@ -1525,51 +1327,6 @@ public class SysUserServiceImpl extends ServiceImpl<SysUserMapper, SysUser> impl
 	public void updateStatus(String id, String status) {
 		userMapper.update(new SysUser().setStatus(Integer.parseInt(status)),
 				new UpdateWrapper<SysUser>().lambda().eq(SysUser::getId,id));
-	}
-
-	/**
-	 * 修改租户下的部门
-	 * @param departs
-	 */
-	public void updateTenantDepart(SysUser user, String tenantId, String departs) {
-		List<String> departList = new ArrayList<>();
-		long startTime = System.currentTimeMillis();
-		if (oConvertUtils.isNotEmpty(departs)) {
-			//获取当前租户下的部门id,根据前台
-			departList = sysUserDepartMapper.getTenantDepart(Arrays.asList(departs.split(SymbolConstant.COMMA)), tenantId);
-		}
-		long endTime = System.currentTimeMillis();
-		System.out.println("查询用户部门用时：" + (endTime - startTime) + "ms");
-		//查询当前租户下部门和用户已关联的部门
-		List<SysUserDepart> userDepartList = sysUserDepartMapper.getTenantUserDepart(user.getId(), tenantId);
-		if (userDepartList != null && userDepartList.size() > 0 && departList.size() > 0) {
-			for (SysUserDepart depart : userDepartList) {
-				//修改已关联部门删除部门用户角色关系
-				if (!departList.contains(depart.getDepId())) {
-					List<SysDepartRole> sysDepartRoleList = sysDepartRoleMapper.selectList(
-							new QueryWrapper<SysDepartRole>().lambda().eq(SysDepartRole::getDepartId, depart.getDepId()));
-					List<String> roleIds = sysDepartRoleList.stream().map(SysDepartRole::getId).collect(Collectors.toList());
-					if (roleIds.size() > 0) {
-						departRoleUserMapper.delete(new QueryWrapper<SysDepartRoleUser>().lambda().eq(SysDepartRoleUser::getUserId, user.getId())
-								.in(SysDepartRoleUser::getDroleId, roleIds));
-					}
-				}
-			}
-		}
-		long endTime1 = System.currentTimeMillis();
-		System.out.println("修改部门角色用时：" + (endTime1 - startTime) + "ms");
-		
-		if (departList.size() > 0) {
-			//删除用户下的部门
-			sysUserDepartMapper.deleteUserDepart(user.getId(), tenantId);
-			for (String departId : departList) {
-				//添加部门
-				SysUserDepart userDepart = new SysUserDepart(user.getId(), departId);
-				sysUserDepartMapper.insert(userDepart);
-			}
-		}
-		long endTime2 = System.currentTimeMillis();
-		System.out.println("修改用户部门用时：" + (endTime2 - startTime) + "ms");
 	}
 
 	/**
@@ -1878,7 +1635,7 @@ public class SysUserServiceImpl extends ServiceImpl<SysUserMapper, SysUser> impl
 								}
 								sysUser.setId(userByPhone.getId());
 								userMapper.updateById(sysUser);
-								this.addUserTenant(sysUser.getId(), tenantId, userByPhone.getUsername(),sysTenant.getName());
+								this.addUserTenant(sysUser.getId(), tenantId);
 							} else {
 								// 密码默认为 “租户门牌号+手机号”
 								String password = sysTenant.getHouseNumber()+phone;
@@ -1895,7 +1652,7 @@ public class SysUserServiceImpl extends ServiceImpl<SysUserMapper, SysUser> impl
 								sysUser.setDelFlag(CommonConstant.DEL_FLAG_0);
 								sysUser.setCreateTime(new Date());
 								userMapper.insert(sysUser);
-								this.addUserTenant(sysUser.getId(), tenantId, sysUser.getUsername(),sysTenant.getName());
+								this.addUserTenant(sysUser.getId(), tenantId);
 							}
 						}
 						//新增或编辑职位
@@ -2050,7 +1807,7 @@ public class SysUserServiceImpl extends ServiceImpl<SysUserMapper, SysUser> impl
 						if (CollectionUtil.isEmpty(departPageByName)) {
 							JSONObject formData = new JSONObject();
 							formData.put("parentId", parentId);
-							String[] codeArray = (String[]) FillRuleUtil.executeRule(FillRuleConstant.DEPART, formData);
+							String[] codeArray = OrgCodeRule.generate(formData);
 							sysDepart = new SysDepart();
 							sysDepart.setParentId(parentId);
 							sysDepart.setOrgCode(codeArray[0]);
@@ -2090,28 +1847,13 @@ public class SysUserServiceImpl extends ServiceImpl<SysUserMapper, SysUser> impl
 	 *
 	 * @param userId
 	 * @param tenantId
-	 * @param invitedUsername 被邀请人的账号
-	 * @param tenantName 租户名称 
 	 */
-	private void addUserTenant(String userId, Integer tenantId, String invitedUsername, String tenantName) {
+	private void addUserTenant(String userId, Integer tenantId) {
 		SysUserTenant userTenant = new SysUserTenant();
 		userTenant.setTenantId(tenantId);
 		userTenant.setUserId(userId);
 		userTenant.setStatus(CommonConstant.USER_TENANT_INVITE);
 		userTenantMapper.insert(userTenant);
-		//发送系统消息通知
-		LoginUser sysUser = (LoginUser) SecurityUtils.getSubject().getPrincipal();
-		MessageDTO messageDTO = new MessageDTO();
-		String title = sysUser.getRealname() + " 邀请您加入 " + tenantName + "。";
-		messageDTO.setTitle(title);
-		Map<String, Object> data = new HashMap<>();
-		// 代码逻辑说明: 【QQYUN-8425】用户导入成功后 消息提醒 跳转至同意页面---
-		data.put(CommonConstant.NOTICE_MSG_BUS_TYPE,SysAnnmentTypeEnum.TENANT_INVITE.getType());
-		messageDTO.setData(data);
-		messageDTO.setContent(title);
-		messageDTO.setToUser(invitedUsername);
-		messageDTO.setFromUser("system");
-		systemSendMsgHandle.sendMessage(messageDTO);
 	}
 	//======================================= end 用户与部门 用户列表导入 =========================================
 	
@@ -2530,7 +2272,7 @@ public class SysUserServiceImpl extends ServiceImpl<SysUserMapper, SysUser> impl
 						if (null == importDepart) {
                             JSONObject formData = new JSONObject();
                             formData.put("parentId", parentId);
-                            String[] codeArray = (String[]) FillRuleUtil.executeRule(FillRuleConstant.DEPART, formData);
+                            String[] codeArray = OrgCodeRule.generate(formData);
                             sysDepart = new SysDepart();
                             sysDepart.setParentId(parentId);
                             sysDepart.setOrgCode(codeArray[0]);
@@ -2670,7 +2412,7 @@ public class SysUserServiceImpl extends ServiceImpl<SysUserMapper, SysUser> impl
         SysDepart sysDepart = new SysDepart();
         JSONObject formData = new JSONObject();
         formData.put("parentId", depId);
-        String[] codeArray = (String[]) FillRuleUtil.executeRule(FillRuleConstant.DEPART, formData);
+        String[] codeArray = OrgCodeRule.generate(formData);
         sysDepart.setParentId(depId);
         sysDepart.setOrgCode(codeArray[0]);
         sysDepart.setOrgType(codeArray[1]);
@@ -3187,31 +2929,6 @@ public class SysUserServiceImpl extends ServiceImpl<SysUserMapper, SysUser> impl
 		sysUser.setClientId(clientId);
 		sysUser.setId(userId);
 		this.baseMapper.updateById(sysUser);
-	}
-
-	/**
-	 * 根据用户组查询用户列表
-	 * @param page
-	 * @param groupId
-	 * @param username
-	 * @param realname
-	 * @return
-	 */
-	@Override
-	public IPage<SysUser> getUserByUgroupId(Page<SysUser> page, String groupId, String username, String realname, Integer status) {
-		IPage<SysUser> userGroupList = userMapper.getUserByUgroupId(page, groupId, username,realname,status);
-		List<SysUser> records = userGroupList.getRecords();
-		if (null != records && records.size() > 0) {
-			List<String> userIds = records.stream().map(SysUser::getId).collect(Collectors.toList());
-			Map<String, String> useDepNames = this.getDepNamesByUserIds(userIds);
-			for (SysUser sysUser : userGroupList.getRecords()) {
-				//设置部门
-				sysUser.setOrgCodeTxt(useDepNames.get(sysUser.getId()));
-				//设置用户职位id
-				this.userPositionId(sysUser);
-			}
-		}
-		return userGroupList;
 	}
 
 	/**

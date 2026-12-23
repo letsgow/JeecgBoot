@@ -106,7 +106,6 @@
   import defaultImg from '@/views/super/airag/aiapp/img/ailogo.png';
   import Icon from '@/components/Icon';
   import JInput from '@/components/Form/src/jeecg/components/JInput.vue';
-  import { $electron } from '@/electron';
   import AiTextbookModal from './components/AiTextbookModal.vue';
   import { textbookAppList, deleteApp } from './AiTextbook.api';
 
@@ -213,11 +212,6 @@
        */
       function handleViewClick(item: any) {
         let url = '/ai/app/chat/' + item.id;
-        if ($electron.isElectron()) {
-          url = $electron.resolveRoutePath(url);
-          window.open(url, '_blank', 'width=1200,height=800');
-          return;
-        }
         window.open(url, '_blank');
       }
 

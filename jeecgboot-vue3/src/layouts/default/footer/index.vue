@@ -7,7 +7,7 @@
 
       <a @click="openWindow(DOC_URL)">{{ t('layout.footer.onlineDocument') }}</a>
     </div>
-    <div>Copyright &copy;2021 JEECG开源社区 出品</div>
+    <div>Copyright &copy;2026 泛美智能应用平台 版权所有</div>
   </Footer>
 </template>
 

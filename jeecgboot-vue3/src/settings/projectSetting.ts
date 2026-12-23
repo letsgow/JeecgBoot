@@ -20,8 +20,8 @@ const { themeColor, headerBgColor, sideBgColor, split, mode } = getConfigByMenuT
 // update-end--author:liaozhiyang---date:20251201---for【QQYUN-14176】修改一个配置就能切换默认四个主题，不需要额外修改颜色等
 // ! 改动后需要清空浏览器缓存
 const setting: ProjectConfig = {
-  // 是否显示SettingButton
-  showSettingButton: true,
+  // 是否显示SettingButton（已从顶栏和固定侧边移除，保持关闭）
+  showSettingButton: false,
 
   // 是否显示主题切换按钮
   showDarkModeToggle: true,
@@ -85,12 +85,8 @@ const setting: ProjectConfig = {
     useLockPage: false,
     // 显示全屏按钮
     showFullScreen: false,
-    // 显示官网按钮
-    showDoc: false,
-    // 显示消息中心按钮
-    showNotice: true,
-    // 显示菜单搜索按钮
-    showSearch: true,
+    // 显示菜单搜索按钮（已移除，保持关闭）
+    showSearch: false,
   },
 
   // 菜单配置
@@ -182,9 +178,6 @@ const setting: ProjectConfig = {
 
   // 显示面包屑图标
   showBreadCrumbIcon: true,
-
-  // 是否使用全局错误捕获
-  useErrorHandle: false,
 
   // 是否开启回到顶部
   useOpenBackTop: true,

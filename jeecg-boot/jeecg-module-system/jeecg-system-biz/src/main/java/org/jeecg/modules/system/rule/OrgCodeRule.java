@@ -5,7 +5,6 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import io.netty.util.internal.StringUtil;
-import org.jeecg.common.handler.IFillRuleHandler;
 import org.jeecg.common.util.SpringContextUtils;
 import org.jeecg.common.util.YouBianCodeUtil;
 import org.jeecg.modules.system.entity.SysDepart;
@@ -19,10 +18,9 @@ import java.util.List;
  * @Date 2019/12/9 11:33
  * @Description: 机构编码生成规则
  */
-public class OrgCodeRule implements IFillRuleHandler {
+public class OrgCodeRule {
 
-    @Override
-    public Object execute(JSONObject params, JSONObject formData) {
+    public static String[] generate(JSONObject formData) {
         ISysDepartService sysDepartService = (ISysDepartService) SpringContextUtils.getBean("sysDepartServiceImpl");
 
         LambdaQueryWrapper<SysDepart> query = new LambdaQueryWrapper<SysDepart>();
@@ -42,13 +40,6 @@ public class OrgCodeRule implements IFillRuleHandler {
             Object obj = formData.get("parentId");
             if (obj != null) {
                 parentId = obj.toString();
-            }
-        } else {
-            if (params != null) {
-                Object obj = params.get("parentId");
-                if (obj != null) {
-                    parentId = obj.toString();
-                }
             }
         }
 

@@ -39,7 +39,7 @@
   import { createAsyncComponent } from '/@/utils/factory/createAsyncComponent';
   import { useSelectBiz } from '/@/components/Form/src/jeecg/hooks/useSelectBiz';
   import { useAttrs } from '/@/hooks/core/useAttrs';
-  import { queryDepartTreeSync as queryDepartTreeSyncOrigin } from '/@/views/system/depart/depart.api';
+  import { queryDepartTreeSync as queryDepartTreeSyncOrigin } from '/@/api/common/api';
   import { selectProps } from '/@/components/Form/src/jeecg/props/props';
   import TreeIcon from '@/components/Form/src/jeecg/components/TreeIcon/TreeIcon.vue';
   export default defineComponent({

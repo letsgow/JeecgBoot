@@ -12,7 +12,6 @@
   import MultipleTabs from '../tabs/index.vue';
 
   import { useAppStore } from "@/store/modules/app";
-  import { useGlobSetting } from "/@/hooks/setting";
   import { useHeaderSetting } from '/@/hooks/setting/useHeaderSetting';
   import { useMenuSetting } from '/@/hooks/setting/useMenuSetting';
   import { useFullContent } from '/@/hooks/web/useFullContent';
@@ -39,7 +38,6 @@
       const { prefixCls } = useDesign('layout-multiple-header');
 
       const appStore = useAppStore()
-      const glob = useGlobSetting()
 
       const { getCalcContentWidth, getSplit, getMenuType } = useMenuSetting();
       const { getIsMobile } = useAppInject();
@@ -71,7 +69,7 @@
 
       const getWrapStyle = computed((): CSSProperties => {
         const style: CSSProperties = {};
-        if (unref(getFixed) && !glob.isQiankunMicro) {
+        if (unref(getFixed)) {
           style.width = unref(getIsMobile) ? '100%' : unref(getCalcContentWidth);
         }
         if (unref(getShowFullHeaderRef)) {
@@ -114,13 +112,10 @@
       const getClass = computed(() => {
         return [prefixCls, `${prefixCls}--${unref(getHeaderTheme)}`, {
           [`${prefixCls}--fixed`]: unref(getIsFixed),
-          // 【JEECG作为乾坤子应用】
-          [`${prefixCls}--qiankun-micro`]: glob.isQiankunMicro,
         }];
       });
 
       return {
-        glob,
         getClass,
         prefixCls,
         getPlaceholderDomStyle,
@@ -149,15 +144,6 @@
       top: 0;
       z-index: @multiple-tab-fixed-z-index;
       width: 100%;
-    }
-
-    // 【JEECG作为乾坤子应用】
-    &--qiankun-micro {
-      position: absolute;
-
-      :deep(.@{namespace}-layout-header--qiankun-micro) {
-        width: 100%;
-      }
     }
 
   }

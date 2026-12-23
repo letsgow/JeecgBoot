@@ -6,7 +6,6 @@ import type { RequestOptions, Result } from '/#/axios';
 import type { AxiosTransform, CreateAxiosOptions } from './axiosTransform';
 import { VAxios } from './Axios';
 import { checkStatus } from './checkStatus';
-import { router } from '/@/router';
 import { useGlobSetting } from '/@/hooks/setting';
 import { useMessage } from '/@/hooks/web/useMessage';
 import { RequestEnum, ResultEnum, ContentTypeEnum, ConfigEnum } from '/@/enums/httpEnum';
@@ -14,7 +13,6 @@ import { isString } from '/@/utils/is';
 import { getToken, getTenantId } from '/@/utils/auth';
 import { setObjToUrlParams, deepMerge } from '/@/utils';
 import signMd5Utils from '/@/utils/encryption/signMd5Utils';
-import { useErrorLogStoreWithOut } from '/@/store/modules/errorLog';
 import { useI18n } from '/@/hooks/web/useI18n';
 import { joinTimestamp, formatRequestDate } from './helper';
 import { useUserStoreWithOut } from '/@/store/modules/user';
@@ -98,11 +96,6 @@ const transform: AxiosTransform = {
     if(requestUrl!=null && (requestUrl.startsWith("http:") || requestUrl.startsWith("https:"))){
       isStartWithHttp = true;
     }
-    // 代码逻辑说明: 【QQYUN-9685】构建 electron 桌面应用
-    if (!isStartWithHttp && requestUrl != null) {
-      // 由于electron的url是file://开头的，所以需要判断一下
-      isStartWithHttp = requestUrl.startsWith('file://');
-    }
     if (!isStartWithHttp && joinPrefix) {
       config.url = `${urlPrefix}${config.url}`;
     }
@@ -144,13 +137,6 @@ const transform: AxiosTransform = {
       }
     }
 
-    // 代码逻辑说明: 【JEECG作为乾坤子应用】作为乾坤子应用启动时，拼接请求路径
-    if (globSetting.isQiankunMicro) {
-      if (config.url && config.url.startsWith('/')) {
-        config.url = globSetting.qiankunMicroAppEntry + config.url
-      }
-    }
-
     return config;
   },
 
@@ -189,20 +175,6 @@ const transform: AxiosTransform = {
 
       config.headers[ConfigEnum.TENANT_ID] = tenantId;
       //--update-end--author:liusq---date:20211105---for:将多租户id，添加在请求接口 Header
-
-      // ========================================================================================
-      // 代码逻辑说明: 添加低代码应用ID
-      let routeParams = router.currentRoute.value.params;
-      if (routeParams.appId) {
-        config.headers[ConfigEnum.X_LOW_APP_ID] = routeParams.appId;
-        // lowApp自定义筛选条件
-        if (routeParams.lowAppFilter) {
-          config.params = { ...config.params, ...JSON.parse(routeParams.lowAppFilter as string) };
-          delete routeParams.lowAppFilter;
-        }
-      }
-      // ========================================================================================
-
     }
     return config;
   },
@@ -219,8 +191,6 @@ const transform: AxiosTransform = {
    */
   responseInterceptorsCatch: (error: any) => {
     const { t } = useI18n();
-    const errorLogStore = useErrorLogStoreWithOut();
-    errorLogStore.addAjaxErrorInfo(error);
     const { response, code, message, config } = error || {};
     const errorMessageMode = config?.requestOptions?.errorMessageMode || 'none';
     //scott 20211022 token失效提示信息

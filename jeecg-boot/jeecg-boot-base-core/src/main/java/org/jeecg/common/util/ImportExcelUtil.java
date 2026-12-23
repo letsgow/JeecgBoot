@@ -53,8 +53,6 @@ public class ImportExcelUtil {
                 // 通过索引名判断出错信息
                 if (message.contains(CommonConstant.SQL_INDEX_UNIQ_SYS_ROLE_CODE)) {
                     errorMessage.add("第 " + lineNumber + " 行：角色编码已经存在，忽略导入。");
-                } else if (message.contains(CommonConstant.SQL_INDEX_UNIQ_JOB_CLASS_NAME)) {
-                    errorMessage.add("第 " + lineNumber + " 行：任务类名已经存在，忽略导入。");
                 }else if (message.contains(CommonConstant.SQL_INDEX_UNIQ_CODE)) {
                     errorMessage.add("第 " + lineNumber + " 行：职务编码已经存在，忽略导入。");
                 }else if (message.contains(CommonConstant.SQL_INDEX_UNIQ_DEPART_ORG_CODE)) {
@@ -81,8 +79,6 @@ public class ImportExcelUtil {
             // 通过索引名判断出错信息
             if (message.contains(CommonConstant.SQL_INDEX_UNIQ_SYS_ROLE_CODE)) {
                 errorMessage.add("第 " + lineNumber + " 行：角色编码已经存在，忽略导入。");
-            } else if (message.contains(CommonConstant.SQL_INDEX_UNIQ_JOB_CLASS_NAME)) {
-                errorMessage.add("第 " + lineNumber + " 行：任务类名已经存在，忽略导入。");
             }else if (message.contains(CommonConstant.SQL_INDEX_UNIQ_CODE)) {
                 errorMessage.add("第 " + lineNumber + " 行：职务编码已经存在，忽略导入。");
             }else if (message.contains(CommonConstant.SQL_INDEX_UNIQ_DEPART_ORG_CODE)) {

@@ -8,7 +8,6 @@ import { useMultipleTabStore } from '/@/store/modules/multipleTab';
 import { RouteLocationNormalized, useRouter } from 'vue-router';
 import { useTabs } from '/@/hooks/web/useTabs';
 import { useI18n } from '/@/hooks/web/useI18n';
-import { useHideHomeDesign } from './useHideHomeDesign';
 
 export function useTabDropdown(tabContentProps: TabContentProps, getIsTabs: ComputedRef<boolean>) {
   const state = reactive({
@@ -19,13 +18,11 @@ export function useTabDropdown(tabContentProps: TabContentProps, getIsTabs: Comp
   const { t } = useI18n();
   const tabStore = useMultipleTabStore();
   const { currentRoute } = useRouter();
-  const { refreshPage, closeAll, close, closeLeft, closeOther, closeRight, changeDesign } = useTabs();
+  const { refreshPage, closeAll, close, closeLeft, closeOther, closeRight } = useTabs();
 
   const getTargetTab = computed((): RouteLocationNormalized => {
     return unref(getIsTabs) ? tabContentProps.tabItem : unref(currentRoute);
   });
-  // 隐藏下拉菜单中的门户设计项
-  const { getHideHomeDesign, isHideHomeDesign } = useHideHomeDesign(currentRoute);
 
   /**
    * @description: drop-down list
@@ -68,22 +65,12 @@ export function useTabDropdown(tabContentProps: TabContentProps, getIsTabs: Comp
 
     // Close right
     const closeRightDisabled = index === tabStore.getTabList.length - 1 && tabStore.getLastDragEndIndex >= 0;
-    // 隐藏下拉菜单中的门户设计项
-    getHideHomeDesign(isCurItem, path);
     const dropMenuList: DropMenu[] = [
       {
         icon: 'jam:refresh-reverse',
         event: MenuEventEnum.REFRESH_PAGE,
         text: t('layout.multipleTab.reload'),
         disabled: refreshDisabled,
-      },
-      {
-        icon: 'ant-design:setting-outlined',
-        event: MenuEventEnum.HOME_DESIGN,
-        text: t('layout.multipleTab.homeDesign'),
-        disabled: !/^\/portal-view\/[^/]+$/.test(path),
-        hide: isHideHomeDesign.value,
-        divider: true,
       },
       // {
       //   icon: 'ic:twotone-close',
@@ -164,10 +151,6 @@ export function useTabDropdown(tabContentProps: TabContentProps, getIsTabs: Comp
       // Close all
       case MenuEventEnum.CLOSE_ALL:
         closeAll(state.current);
-        break;
-      // Close all
-      case MenuEventEnum.HOME_DESIGN:
-        changeDesign();
         break;
     }
   }

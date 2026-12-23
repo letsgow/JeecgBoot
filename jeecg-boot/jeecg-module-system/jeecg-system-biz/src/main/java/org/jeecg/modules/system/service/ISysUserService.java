@@ -15,7 +15,6 @@ import org.jeecg.modules.system.model.SysUserSysDepPostModel;
 import org.jeecg.modules.system.model.SysUserSysDepartModel;
 import org.jeecg.modules.system.vo.SysUserExportVo;
 import org.jeecg.modules.system.vo.lowapp.DepartAndUserInfo;
-import org.jeecg.modules.system.vo.lowapp.UpdateDepartInfo;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.servlet.ModelAndView;
 
@@ -375,34 +374,6 @@ public interface ISysUserService extends IService<SysUser> {
 	 */
 	DepartAndUserInfo searchByKeyword(String keyword);
 
-	/**
-	 * 查询 部门修改的信息
-	 * @param departId
-	 * @return
-	 */
-	UpdateDepartInfo getUpdateDepartInfo(String departId);
-
-	/**
-	 * 修改部门相关信息
-	 * @param updateDepartInfo
-	 */
-	void doUpdateDepartInfo(UpdateDepartInfo updateDepartInfo);
-
-	/**
-	 * 设置负责人 取消负责人
-	 * @param json
-	 */
-	void changeDepartChargePerson(JSONObject json);
-	//--- author:taoyan date:20221231 for: QQYUN-3515【应用】应用下的组织机构管理功能，细节实现 ---
-	
-	/**
-	 * 编辑租户用户
-	 * @param sysUser
-	 * @param tenantId
-	 * @param departs
-	 */
-	void editTenantUser(SysUser sysUser, String tenantId, String departs, String roles);
-
 /**
 	 * 修改用户账号状态
 	 * @param id 账号id
@@ -538,14 +509,4 @@ public interface ISysUserService extends IService<SysUser> {
 	 * @param userId
 	 */
     void updateClientId(String clientId,String userId);
-
-	/**
-	 * 根据用户组查询用户列表
-	 * @param page
-	 * @param groupId
-	 * @param username
-	 * @param realname
-	 * @return
-	 */
-    IPage<SysUser> getUserByUgroupId(Page<SysUser> page, String groupId, String username, String realname, Integer status);
 }

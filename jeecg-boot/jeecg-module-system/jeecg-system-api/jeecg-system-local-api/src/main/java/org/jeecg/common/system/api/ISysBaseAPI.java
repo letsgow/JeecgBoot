@@ -3,12 +3,7 @@ package org.jeecg.common.system.api;
 import com.alibaba.fastjson.JSONObject;
 import org.jeecg.common.api.CommonAPI;
 import org.jeecg.common.api.dto.AiragFlowDTO;
-import org.jeecg.common.api.dto.DataLogDTO;
 import org.jeecg.common.api.dto.OnlineAuthDTO;
-import org.jeecg.common.api.dto.PushMessageDTO;
-import org.jeecg.common.api.dto.message.*;
-import org.jeecg.common.constant.enums.DySmsEnum;
-import org.jeecg.common.constant.enums.EmailTemplateEnum;
 import org.jeecg.common.system.vo.*;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
@@ -25,53 +20,6 @@ import java.util.Set;
  * @Version V1.0
  */
 public interface ISysBaseAPI extends CommonAPI {
-
-    //=======OLD 系统消息推送接口============================
-    /**
-     * 1发送系统消息
-     * @param message 使用构造器赋值参数 如果不设置category(消息类型)则默认为2 发送系统消息
-     */
-    void sendSysAnnouncement(MessageDTO message);
-
-    /**
-     * 2发送消息 附带业务参数
-     * @param message 使用构造器赋值参数
-     */
-    void sendBusAnnouncement(BusMessageDTO message);
-
-    /**
-     * 3通过模板发送消息
-     * @param message 使用构造器赋值参数
-     */
-    void sendTemplateAnnouncement(TemplateMessageDTO message);
-
-    /**
-     * 4通过模板发送消息 附带业务参数
-     * @param message 使用构造器赋值参数
-     */
-    void sendBusTemplateAnnouncement(BusTemplateMessageDTO message);
-    
-    /**
-     * 5通过消息中心模板，生成推送内容
-     * @param templateDTO 使用构造器赋值参数
-     * @return
-     */
-    String parseTemplateByCode(TemplateDTO templateDTO);
-    //=======OLD 系统消息推送接口============================
-
-    //=======TY NEW 自定义消息推送接口，邮件、钉钉、企业微信、系统消息============================
-    /**
-     * NEW发送模板消息【新，支持自定义推送类型: 邮件、钉钉、企业微信、系统消息】
-     * @param message
-     */
-    void sendTemplateMessage(MessageDTO message);
-
-    /**
-     * NEW根据模板编码获取模板内容【新，支持自定义推送类型】
-     * @param templateCode
-     * @return
-     */
-    String getTemplateContent(String templateCode);
     //=======TY NEW 自定义消息推送接口，邮件、钉钉、企业微信、系统消息============================
     
     /**
@@ -144,25 +92,12 @@ public interface ISysBaseAPI extends CommonAPI {
      */
     public List<DictModel> queryAllDict();
 
-    /**
-     * 12查询所有分类字典
-     * @return
-     */
-    public List<SysCategoryModel> queryAllSysCategory();
-
 
     /**
      * 14查询所有部门 作为字典信息 id -->value,departName -->text
      * @return
      */
     public List<DictModel> queryAllDepartBackDictModel();
-
-    /**
-     * 15根据业务类型及业务id修改消息已读
-     * @param busType
-     * @param busId
-     */
-    public void updateSysAnnounReadFlag(String busType, String busId);
 
     /**
      * 16查询表字典 支持过滤数据
@@ -248,26 +183,11 @@ public interface ISysBaseAPI extends CommonAPI {
     public List<String> getDeptHeadByDepId(String deptId);
 
     /**
-     * 27给指定用户发消息
-     * @param userIds
-     * @param cmd
-     */
-    public void sendWebSocketMsg(String[] userIds, String cmd);
-
-    /**
      * 28根据id获取所有参与用户
      * @param userIds 多个用户id
      * @return
      */
     public List<UserAccountInfo> queryAllUserByIds(String[] userIds);
-
-    /**
-     * 29将会议签到信息推动到预览
-     * userIds
-     * @return
-     * @param userId
-     */
-    void meetingSignWebsocket(String userId);
 
     /**
      * 30根据name获取所有参与用户
@@ -388,50 +308,12 @@ public interface ISysBaseAPI extends CommonAPI {
      * @return
      */
     List<JSONObject> queryDepartsByIds(String ids);
-
-    /**
-     * 40发送邮件消息
-     * @param email
-     * @param title
-     * @param content
-     */
-    void sendEmailMsg(String email,String title,String content);
-
-    /**
-     * 40发送模版邮件消息
-     *
-     * @param email             接收邮箱
-     * @param title             邮件标题
-     * @param emailTemplateEnum 邮件模版枚举
-     * @param params            模版参数
-     */
-    void sendHtmlTemplateEmail(String email, String title, EmailTemplateEnum emailTemplateEnum, JSONObject params);
     /**
      * 41 获取公司下级部门和公司下所有用户信息
      * @param orgCode
      * @return List<Map>
      */
     List<Map> getDeptUserByOrgCode(String orgCode);
-    /**
-     * 42 发送短信消息
-     * @param phone 手机号
-     * @param param 模版参数
-     * @param dySmsEnum 短信模版
-     */
-    void sendSmsMsg(String phone, JSONObject param, DySmsEnum dySmsEnum);
-    /**
-     * 查询分类字典翻译
-     * @param ids 多个分类字典id
-     * @return List<String>
-     */
-    List<String> loadCategoryDictItem(String ids);
-
-    /**
-     * 反向翻译分类字典，用于导入
-     *
-     * @param names 名称，逗号分割
-     */
-    List<String> loadCategoryDictItemByNames(String names, boolean delNotExist);
 
     /**
      * 根据字典code加载字典text
@@ -478,23 +360,11 @@ public interface ISysBaseAPI extends CommonAPI {
      * @return
      */
     List<DictModel> loadDictItemByKeyword(String dictCode, String keyword, Integer pageNo, Integer pageSize);
-
-    /**
-     * 新增数据日志
-     * @param dataLogDto
-     */
-    void saveDataLog(DataLogDTO dataLogDto);
     /**
      * 更新头像
      * @param loginUser
      */
     void updateAvatar(LoginUser loginUser);
-
-    /**
-     * 向app端 websocket推送聊天刷新消息
-     * @param userId
-     */
-    void sendAppChatSocket(String userId);
 
     /**
      * 根据角色id查询角色code
@@ -593,13 +463,6 @@ public interface ISysBaseAPI extends CommonAPI {
     boolean dictTableWhiteListCheckByDict(String tableOrDictCode, String... fields);
 
     /**
-     * 消息自动发布
-     * @param dataId
-     * @param currentUserName
-     */
-    void announcementAutoRelease(String dataId, String currentUserName);
-
-    /**
      * 根据部门编码查询公司信息
      * @param orgCode 部门编码
      * @return
@@ -647,12 +510,6 @@ public interface ISysBaseAPI extends CommonAPI {
      * @return String 部门名称
      */
     String getDepartPathNameByOrgCode(String orgCode, String depId);
-    /**
-     * 根据用户信息推送PUSH消息
-     *
-     * @param pushMessageDTO   推送消息
-     */
-    void uniPushMsgToUser(PushMessageDTO pushMessageDTO);
 
     /**
      * 根据用户名查询用户主部门信息。

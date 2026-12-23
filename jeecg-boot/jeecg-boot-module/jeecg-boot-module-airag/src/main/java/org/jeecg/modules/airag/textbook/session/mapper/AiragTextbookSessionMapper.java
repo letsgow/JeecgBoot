@@ -30,6 +30,9 @@ public interface AiragTextbookSessionMapper extends BaseMapper<AiragTextbookSess
     /** 会话表名，供显式 SQL 复用，避免表名散落在多处。 */
     String TABLE = "airag_textbook_session";
 
+    /** PostgreSQL 按语句开始时间取毫秒值，避免将事务中此前等待行锁的时间计入轮次。 */
+    String STATEMENT_TIME = "CAST(statement_timestamp() AS timestamp(3) with time zone)";
+
     /**
      * 带交付范围过滤的会话列表查询条件。
      *
@@ -53,15 +56,11 @@ public interface AiragTextbookSessionMapper extends BaseMapper<AiragTextbookSess
      *
      * <p>截止时间取数据库时间，进程内 SSE 超时另用本地时钟，两者相差一个网络往返，
      * 判断超时统一以数据库时间为准。</p>
-     *
-     * <p>方言说明（MySQL）：取库内当前时间用 {@code NOW(3)}，精度与列类型 {@code datetime(3)} 对齐；
-     * 截止时间用 {@code TIMESTAMPADD(SECOND, ?, NOW(3))} 在库内推算，避免应用与数据库时钟不一致。
-     * 这两处都是 MySQL 专有写法，换数据库必须同步改写。</p>
      */
     @Update("UPDATE " + TABLE + " SET status = #{status}, turn_count = #{turnCount}, title = #{title}, "
-            + "last_active_time = NOW(3), active_turn_id = #{turnId}, "
-            + "active_until = TIMESTAMPADD(SECOND, #{timeoutSeconds}, NOW(3)), "
-            + "update_time = NOW(3) "
+            + "last_active_time = " + STATEMENT_TIME + ", active_turn_id = #{turnId}, "
+            + "active_until = " + STATEMENT_TIME + " + #{timeoutSeconds} * INTERVAL '1 second', "
+            + "update_time = " + STATEMENT_TIME + " "
             + "WHERE id = #{sessionId} AND del_flag = 0")
     int markTurnStarted(@Param("sessionId") String sessionId, @Param("turnCount") int turnCount,
                         @Param("title") String title, @Param("turnId") String turnId,
@@ -74,9 +73,9 @@ public interface AiragTextbookSessionMapper extends BaseMapper<AiragTextbookSess
      * {@code active_until} 为空视为已超时，避免历史脏数据把会话永久锁住。</p>
      */
     @Update("UPDATE " + TABLE + " SET active_turn_id = NULL, active_until = NULL, "
-            + "context_version = context_version + 1, update_time = NOW(3) "
+            + "context_version = context_version + 1, update_time = " + STATEMENT_TIME + " "
             + "WHERE id = #{sessionId} AND del_flag = 0 AND active_turn_id = #{turnId} "
-            + "AND (active_until IS NULL OR active_until <= NOW(3))")
+            + "AND (active_until IS NULL OR active_until <= " + STATEMENT_TIME + ")")
     int clearExpiredActiveTurn(@Param("sessionId") String sessionId, @Param("turnId") String turnId);
 
     /**
@@ -85,14 +84,14 @@ public interface AiragTextbookSessionMapper extends BaseMapper<AiragTextbookSess
      * <p>条件里带 {@code active_turn_id}，保证被抢占或被清理过的轮次不会在这里改写会话状态。</p>
      */
     @Update("UPDATE " + TABLE + " SET active_turn_id = NULL, active_until = NULL, "
-            + "last_active_time = NOW(3), context_version = context_version + 1, "
-            + "update_time = NOW(3) "
+            + "last_active_time = " + STATEMENT_TIME + ", context_version = context_version + 1, "
+            + "update_time = " + STATEMENT_TIME + " "
             + "WHERE id = #{sessionId} AND del_flag = 0 AND active_turn_id = #{turnId}")
     int markTurnFinished(@Param("sessionId") String sessionId, @Param("turnId") String turnId);
 
     /** 逻辑删除会话：释放占用、快照版本 +1，消息行全部保留。 */
     @Update("UPDATE " + TABLE + " SET del_flag = 1, active_turn_id = NULL, active_until = NULL, "
-            + "context_version = context_version + 1, update_time = NOW(3) "
+            + "context_version = context_version + 1, update_time = " + STATEMENT_TIME + " "
             + "WHERE id = #{sessionId} AND del_flag = 0")
     int markDeleted(@Param("sessionId") String sessionId);
 

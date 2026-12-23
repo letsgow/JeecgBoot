@@ -37,11 +37,11 @@ public class MybatisPlusSaasConfig {
     
     /**
      * 是否开启系统模块的租户隔离
-     *  控制范围：用户、角色、部门、我的部门、字典、分类字典、多数据源、职务、通知公告
+     *  控制范围：用户、角色、部门、我的部门、字典、多数据源、职务
      *  
      *  实现功能
      *  1.用户表通过硬编码实现租户ID隔离
-     *  2.角色、部门、我的部门、字典、分类字典、多数据源、职务、通知公告除了硬编码还加入的 TENANT_TABLE 配置中，实现租户隔离更安全
+     *  2.角色、部门、我的部门、字典、多数据源、职务除了硬编码还加入的 TENANT_TABLE 配置中，实现租户隔离更安全
      *  3.菜单表、租户表不做租户隔离
      *  4.通过拦截器MybatisInterceptor实现，增删改查数据 自动注入租户ID
      */
@@ -59,15 +59,8 @@ public class MybatisPlusSaasConfig {
             //TENANT_TABLE.add("sys_role");
             //TENANT_TABLE.add("sys_user_role");
             TENANT_TABLE.add("sys_depart");
-            TENANT_TABLE.add("sys_category");
             TENANT_TABLE.add("sys_data_source");
             TENANT_TABLE.add("sys_position");
-            //b-2.仪表盘
-            TENANT_TABLE.add("onl_drag_page");
-            TENANT_TABLE.add("onl_drag_dataset_head");
-            TENANT_TABLE.add("jimu_report_data_source");
-            TENANT_TABLE.add("jimu_report");
-            TENANT_TABLE.add("jimu_dict");
             //b-4.AIRAG
             TENANT_TABLE.add("airag_app");
             TENANT_TABLE.add("airag_flow");
@@ -76,12 +69,23 @@ public class MybatisPlusSaasConfig {
             TENANT_TABLE.add("airag_model");
         }
 
-        //2.示例测试
-        //TENANT_TABLE.add("demo");
-        //3.online租户隔离测试
-        //TENANT_TABLE.add("ceapp_issue");
     }
 
+    public static String currentTenantId() {
+        String tenantId = TenantContext.getTenant();
+        //如果通过线程获取租户ID为空，则通过当前请求的request获取租户（shiro排除拦截器的请求会获取不到租户ID）
+        if(oConvertUtils.isEmpty(tenantId)){
+            try {
+                tenantId = TokenUtils.getTenantIdByRequest(SpringContextUtils.getHttpServletRequest());
+            } catch (Exception e) {
+                //e.printStackTrace();
+            }
+        }
+        if(oConvertUtils.isEmpty(tenantId)){
+            tenantId = "0";
+        }
+        return tenantId;
+    }
 
     @Bean
     // 顺序需低于 OnlineCgformDataSourceMybatisInterceptor（其为 LOWEST_PRECEDENCE），使分页插件处于数据源切换拦截器的内层，
@@ -94,19 +98,7 @@ public class MybatisPlusSaasConfig {
         interceptor.addInnerInterceptor(new TenantLineInnerInterceptor(new TenantLineHandler() {
             @Override
             public Expression getTenantId() {
-                String tenantId = TenantContext.getTenant();
-                //如果通过线程获取租户ID为空，则通过当前请求的request获取租户（shiro排除拦截器的请求会获取不到租户ID）
-                if(oConvertUtils.isEmpty(tenantId)){
-                    try {
-                        tenantId = TokenUtils.getTenantIdByRequest(SpringContextUtils.getHttpServletRequest());
-                    } catch (Exception e) {
-                        //e.printStackTrace();
-                    }
-                }
-                if(oConvertUtils.isEmpty(tenantId)){
-                    tenantId = "0";
-                }
-                return new LongValue(tenantId);
+                return new LongValue(currentTenantId());
             }
 
             @Override

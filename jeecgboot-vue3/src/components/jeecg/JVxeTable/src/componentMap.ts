@@ -88,4 +88,4 @@ export function definedComponent() {
   // addComponent(JVxeTypes.userSelect, JVxeUserSelectCell)
 }
 
-export { componentMap, clearComponent } from './componentMapStore';
+export { componentMap } from './componentMapStore';

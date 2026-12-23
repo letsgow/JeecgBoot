@@ -31,7 +31,6 @@
   import { MenuModeEnum, MenuSplitTyeEnum } from '/@/enums/menuEnum';
 
   import { useAppStore } from "@/store/modules/app";
-  import { useGlobSetting } from "/@/hooks/setting";
   import { useMenuSetting } from '/@/hooks/setting/useMenuSetting';
   import { useTrigger, useDragLine, useSiderEvent } from './useLayoutSider';
   import { useAppInject } from '/@/hooks/web/useAppInject';
@@ -51,7 +50,6 @@
 
       const { prefixCls } = useDesign('layout-sideBar');
 
-      const glob = useGlobSetting()
       const appStore = useAppStore()
 
       const { getIsMobile } = useAppInject();
@@ -84,8 +82,6 @@
           {
             [`${prefixCls}--fixed`]: unref(getMenuFixed),
             [`${prefixCls}--mix`]: unref(getIsMixMode) && !unref(getIsMobile),
-            // 【JEECG作为乾坤子应用】
-            [`${prefixCls}--qiankun-micro`]: glob.isQiankunMicro,
           },
         ];
       });
@@ -141,11 +137,6 @@
       top: 0;
       left: 0;
       height: 100%;
-    }
-
-    // 【JEECG作为乾坤子应用】
-    &--qiankun-micro {
-      position: absolute !important;
     }
 
     &--mix {

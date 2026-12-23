@@ -348,9 +348,9 @@
       initChartData();
       appData.value.metadata = { izDraw: '1', defaultSelect: '0' }  
       quickCommandData.value = [
-          { name: '介绍一下JeecgBoot', descr: "请介绍一下JeecgBoot" },
-          { name: 'JEECG的优势？', descr: "JEECG有哪些优势？" },
-          { name: 'JEECG可以做什么？', descr: "JEECG可以做哪些事情？" },
+          { name: '介绍一下泛美智能应用平台', descr: "请介绍一下泛美智能应用平台" },
+          { name: '泛美智能应用平台的优势？', descr: "泛美智能应用平台有哪些优势？" },
+          { name: '泛美智能应用平台可以做什么？', descr: "泛美智能应用平台可以做哪些事情？" },
           { name: '创建一个系统用户', descr: "请创建一个系统用户，具体信息如下：\n" +
               "账号 zhangsan2，密码 Abc123456，姓名张三，邮箱 zhangsan@example.com，手机号 13800138000，并赋予 jeecg 角色权限。" },];
     }

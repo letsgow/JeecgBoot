@@ -45,6 +45,4 @@ export enum ConfigEnum {
   TENANT_ID = 'X-Tenant-Id',
   // 版本
   VERSION = 'X-Version',
-  // 低代码应用ID
-  X_LOW_APP_ID = 'X-Low-App-ID',
 }

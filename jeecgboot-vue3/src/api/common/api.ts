@@ -4,18 +4,12 @@ import { useGlobSetting } from '/@/hooks/setting';
 const globSetting = useGlobSetting();
 const baseUploadUrl = globSetting.uploadUrl;
 enum Api {
-  positionList = '/sys/position/list',
   userList = '/sys/user/list',
   roleList = '/sys/role/list',
   queryDepartTreeSync = '/sys/sysDepart/queryDepartTreeSync',
   queryTreeList = '/sys/sysDepart/queryTreeList',
-  loadTreeData = '/sys/category/loadTreeData',
-  loadDictItem = '/sys/category/loadDictItem',
   getDictItems = '/sys/dict/getDictItems/',
   getTableList = '/sys/user/queryUserComponentData',
-  getCategoryData = '/sys/category/loadAllData',
-  refreshDragCache = '/drag/page/refreshCache',
-  refreshDefaultIndexCache = '/sys/sysRoleIndex/cleanDefaultIndexCache',
   //异步获取部门和岗位
   queryDepartAndPostTreeSync = '/sys/sysDepart/queryDepartAndPostTreeSync',
   //查询部门岗位下的用户
@@ -28,14 +22,6 @@ enum Api {
  * 上传父路径
  */
 export const uploadUrl = `${baseUploadUrl}/sys/common/upload`;
-
-/**
- * 职务列表
- * @param params
- */
-export const getPositionList = (params) => {
-  return defHttp.get({ url: Api.positionList, params });
-};
 
 /**
  * 用户列表
@@ -74,20 +60,6 @@ export const queryTreeList = (params?) => {
 };
 
 /**
- * 分类字典树控件 加载节点
- */
-export const loadTreeData = (params?) => {
-  return defHttp.get({ url: Api.loadTreeData, params });
-};
-
-/**
- * 根据字典code加载字典text
- */
-export const loadDictItem = (params?) => {
-  return defHttp.get({ url: Api.loadDictItem, params });
-};
-
-/**
  * 根据字典code加载字典text
  */
 export const getDictItems = (dictCode) => {
@@ -114,12 +86,6 @@ export const queryAllParentId = (params) => {
   return defHttp.get({ url: Api.queryAllParentId, params });
 };
 
-/**
- * 加载全部分类字典数据
- */
-export const loadCategoryData = (params) => {
-  return defHttp.get({ url: Api.getCategoryData, params });
-};
 /**
  * 文件上传
  */
@@ -172,19 +138,7 @@ export const getFileblob = (url, parameter) => {
   );
 };
 
-/**
- * 【用于评论功能】自定义文件上传-方法
- */
-export const uploadMyFile = (url, data) => {
-  return defHttp.uploadMyFile(url, data);
-};
-/**
- * 刷新仪表盘缓存
- * @param params
- */
-export const refreshDragCache = () => defHttp.get({ url: Api.refreshDragCache }, { isTransformResponse: false });
-/**
- * 刷新默认首页缓存
- * @param params
- */
-export const refreshHomeCache = () => defHttp.get({ url: Api.refreshDefaultIndexCache }, { isTransformResponse: false });
+// 登录后切换当前组织，不依赖部门或租户管理页面。
+export const getUserDeparts = (params?) => defHttp.get({ url: '/sys/user/getCurrentUserDeparts', params });
+export const selectDepart = (params?) => defHttp.put({ url: '/sys/selectDepart', params });
+export const getUserTenants = (params?) => defHttp.get({ url: '/sys/tenant/getCurrentUserTenant', params });

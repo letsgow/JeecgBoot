@@ -14,18 +14,12 @@ const lsLocaleSetting = (ls.get(LOCALE_KEY) || localeSetting) as LocaleSetting;
 interface LocaleState {
   localInfo: LocaleSetting;
   pathTitleMap: object;
-  // myapps主题色（低代码应用列表首页）
-  appIndexTheme: string
-  // myapps - 跳转前路由地址
-  appMainPth: string
 }
 
 export const useLocaleStore = defineStore('app-locale', {
   state: (): LocaleState => ({
     localInfo: lsLocaleSetting,
     pathTitleMap: {},
-    appIndexTheme: '',
-    appMainPth: ''
   }),
   getters: {
     getShowPicker(): boolean {
@@ -37,12 +31,6 @@ export const useLocaleStore = defineStore('app-locale', {
     // 代码逻辑说明: VUEN-1144 online 配置成菜单后，打开菜单，显示名称未展示为菜单名称
     getPathTitle: (state) => {
       return (path) => state.pathTitleMap[path];
-    },
-    getAppIndexTheme(): string {
-      return this.appIndexTheme;
-    },
-    getAppMainPth(): string {
-      return this.appMainPth;
     },
   },
   actions: {
@@ -66,12 +54,6 @@ export const useLocaleStore = defineStore('app-locale', {
     // 代码逻辑说明: VUEN-1144 online 配置成菜单后，打开菜单，显示名称未展示为菜单名称
     setPathTitle(path, title) {
       this.pathTitleMap[path] = title;
-    },
-    setAppIndexTheme(theme) {
-      this.appIndexTheme = theme;
-    },
-    setAppMainPth(path) {
-      this.appMainPth = path;
     },
   },
 });

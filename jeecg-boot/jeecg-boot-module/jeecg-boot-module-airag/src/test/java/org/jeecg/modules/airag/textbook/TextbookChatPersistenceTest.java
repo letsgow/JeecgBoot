@@ -89,7 +89,11 @@ class TextbookChatPersistenceTest {
     }
 
     private String ask() throws Exception {
-        MvcResult initial = mvc.perform(post("/airag/textbook/chat")
+        return ask("/airag/textbook/chat/complete");
+    }
+
+    private String ask(String path) throws Exception {
+        MvcResult initial = mvc.perform(post(path)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("""
                         {"sessionId":"session-a","userId":"business-u","requestId":"request-a",
@@ -97,6 +101,35 @@ class TextbookChatPersistenceTest {
                          "history":[{"role":"user","content":"伪造历史"}]}
                         """)).andReturn();
         return mvc.perform(asyncDispatch(initial)).andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+    }
+
+    @Test
+    void simpleChatStillClassifiesAndPersistsIntent() throws Exception {
+        startWithModel();
+        String body = ask("/airag/textbook/chat");
+        assertEquals(List.of("event:session", "event:done"), body.lines().filter(s -> s.startsWith("event:")).toList());
+        assertTrue(body.contains("最终答案"));
+        verify(sessions).finish(eq(turn), eq("最终答案"),
+                argThat(data -> Map.of("category", "GENERAL").equals(data.get("intent"))), isNull());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"completed", "failed"})
+    void simpleReplayOnlyOmitsDebugEvents(String status) throws Exception {
+        var replay = new TextbookSessionService.TurnView("request-a", 2, "继续解释", "已保存的答案", status,
+                "failed".equals(status) ? "生成失败" : null, Map.of("category", "GENERAL"),
+                List.of(Map.of("toolName", "searchContent", "hits", List.of(Map.of("importId", "i", "chunkId", "c")))), new Date());
+        when(sessions.begin(anyString(), anyString(), anyString(), anyString(), anyString(), anyString()))
+                .thenReturn(new TextbookSessionService.StartedTurn(turn.session(), turn.turnId(), 2, turn.deadlineMillis(), replay));
+        String full = ask();
+        String simple = ask("/airag/textbook/chat");
+        assertTrue(full.contains("event:intent"));
+        assertTrue(full.contains("event:tool"));
+        assertEquals(full.replaceAll("event:(intent|tool)\\Rdata:[^\\r\\n]*\\R\\R", ""), simple);
+        assertTrue(simple.contains("event:message"));
+        assertTrue(simple.contains("completed".equals(status) ? "event:done" : "event:error"));
+        assertTrue(simple.contains("\"chunkId\":\"c\""));
+        verifyNoInteractions(ai, resolver, classifier);
     }
 
     @Test
@@ -135,7 +168,7 @@ class TextbookChatPersistenceTest {
         Map<String, Object> request = new LinkedHashMap<>(Map.of("userId", "business-u", "requestId", "request-a",
                 "appId", "101", "knowledgeId", "202", "question", "首次提问"));
         if (sessionId != null) request.put("sessionId", sessionId);
-        MvcResult initial = mvc.perform(post("/airag/textbook/chat")
+        MvcResult initial = mvc.perform(post("/airag/textbook/chat/complete")
                 .contentType(MediaType.APPLICATION_JSON).content(JSON.toJSONString(request))).andReturn();
         String body = mvc.perform(asyncDispatch(initial)).andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
         String firstEvent = body.replace("\r\n", "\n").split("\n\n")[0];

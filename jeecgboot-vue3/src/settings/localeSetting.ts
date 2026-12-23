@@ -7,8 +7,8 @@ export const LOCALE: { [key: string]: LocaleType } = {
 };
 
 export const localeSetting: LocaleSetting = {
-  // 是否显示语言选择器
-  showPicker: true,
+  // 是否显示语言选择器（语言切换入口已移除，保持关闭）
+  showPicker: false,
   // 当前语言
   locale: LOCALE.ZH_CN,
   // 默认语言

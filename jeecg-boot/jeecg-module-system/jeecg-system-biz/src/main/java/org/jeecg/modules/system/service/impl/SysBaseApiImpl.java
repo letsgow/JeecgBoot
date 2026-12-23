@@ -3,29 +3,19 @@ package org.jeecg.modules.system.service.impl;
 import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONArray;
 import com.alibaba.fastjson.JSONObject;
-import com.aliyuncs.exceptions.ClientException;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
-import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.google.common.base.Joiner;
-import com.jeecg.dingtalk.api.core.response.Response;
-import freemarker.core.TemplateClassResolver;
-import freemarker.template.Configuration;
-import freemarker.template.Template;
-import freemarker.template.TemplateException;
 import lombok.extern.slf4j.Slf4j;
-import org.apache.commons.lang.StringUtils;
 import org.apache.commons.lang3.ObjectUtils;
-import org.apache.shiro.SecurityUtils;
+import org.apache.commons.lang.StringUtils;
+import org.jeecg.modules.system.util.SecurityUtil;
 import org.jeecg.common.api.dto.AiragFlowDTO;
-import org.jeecg.common.api.dto.DataLogDTO;
 import org.jeecg.common.api.dto.OnlineAuthDTO;
-import org.jeecg.common.api.dto.PushMessageDTO;
-import org.jeecg.common.api.dto.message.*;
 import org.jeecg.common.api.vo.Result;
 import org.jeecg.common.aspect.UrlMatchEnum;
 import org.jeecg.common.constant.*;
@@ -38,55 +28,27 @@ import org.jeecg.common.system.query.QueryGenerator;
 import org.jeecg.common.system.query.QueryRuleEnum;
 import org.jeecg.common.system.vo.*;
 import org.jeecg.common.util.*;
-import org.jeecg.common.util.dynamic.db.FreemarkerParseFactory;
 import org.jeecg.config.firewall.SqlInjection.IDictTableWhiteListHandler;
 import org.jeecg.config.mybatis.MybatisPlusSaasConfig;
 import org.jeecg.modules.airag.flow.service.IAiragFlowService;
-import org.jeecg.modules.message.entity.SysMessageTemplate;
-import org.jeecg.modules.message.handle.impl.DdSendMsgHandle;
-import org.jeecg.modules.message.handle.impl.EmailSendMsgHandle;
-import org.jeecg.modules.message.handle.impl.FsSendMsgHandle;
-import org.jeecg.modules.message.handle.impl.QywxSendMsgHandle;
-import org.jeecg.modules.message.handle.impl.SmsSendMsgHandle;
-import org.jeecg.modules.message.handle.impl.SystemSendMsgHandle;
-import org.jeecg.modules.message.service.ISysMessageTemplateService;
-import org.jeecg.modules.message.websocket.WebSocket;
 import org.jeecg.modules.system.entity.*;
 import org.jeecg.modules.system.mapper.*;
 import org.jeecg.modules.system.service.*;
-import org.jeecg.modules.system.util.SecurityUtil;
 import org.jeecg.modules.system.vo.lowapp.SysDictVo;
 import org.springframework.beans.BeanUtils;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.cache.annotation.Cacheable;
-import org.springframework.http.HttpEntity;
-import org.springframework.http.HttpHeaders;
-import org.springframework.http.MediaType;
-import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
-import org.springframework.ui.freemarker.FreeMarkerTemplateUtils;
 import org.springframework.util.AntPathMatcher;
 import org.springframework.util.CollectionUtils;
 import org.springframework.util.PathMatcher;
 
 import jakarta.annotation.Resource;
-import org.springframework.web.client.RestClientException;
-import org.springframework.web.client.RestTemplate;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
-import javax.sql.DataSource;
-import java.io.IOException;
 import java.io.UnsupportedEncodingException;
 import java.net.URLDecoder;
-import java.sql.Connection;
-import java.sql.DatabaseMetaData;
-import java.sql.SQLException;
 import java.util.*;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.SynchronousQueue;
-import java.util.concurrent.ThreadPoolExecutor;
-import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 
 /**
@@ -98,22 +60,6 @@ import java.util.stream.Collectors;
 @Slf4j
 @Service
 public class SysBaseApiImpl implements ISysBaseAPI {
-	/** 当前系统数据库类型 */
-	private static String DB_TYPE = "";
-
-	/** 钉钉/企业微信/飞书/短信 异步发送线程池 */
-	private static final ExecutorService MSG_THREAD_POOL = new ThreadPoolExecutor(
-			0, 1024, 60L, TimeUnit.SECONDS, new SynchronousQueue<>());
-
-	// uniapp 推送调用api地址
-	@Value("${jeecg.unicloud.pushUrl:}")
-	private String jeecgPushUrl;
-
-	@Autowired
-	private RestTemplate restTemplate;
-
-	@Autowired
-	private ISysMessageTemplateService sysMessageTemplateService;
 	@Resource
 	private SysUserMapper userMapper;
 	@Resource
@@ -122,20 +68,12 @@ public class SysBaseApiImpl implements ISysBaseAPI {
 	private ISysDepartService sysDepartService;
 	@Autowired
 	private ISysDictService sysDictService;
-	@Resource
-	private SysAnnouncementMapper sysAnnouncementMapper;
-	@Resource
-	private SysAnnouncementSendMapper sysAnnouncementSendMapper;
-	@Resource
-    private WebSocket webSocket;
+	@Autowired
+	private ISysDataSourceService dataSourceService;
 	@Resource
 	private SysRoleMapper roleMapper;
 	@Resource
 	private SysDepartMapper departMapper;
-	@Resource
-	private SysCategoryMapper categoryMapper;
-	@Autowired
-	private ISysDataSourceService dataSourceService;
 	@Autowired
 	private ISysUserDepartService sysUserDepartService;
 	@Autowired
@@ -145,17 +83,7 @@ public class SysBaseApiImpl implements ISysBaseAPI {
 	@Autowired
 	private ISysPermissionDataRuleService sysPermissionDataRuleService;
 	@Autowired
-	private ThirdAppWechatEnterpriseServiceImpl wechatEnterpriseService;
-	@Autowired
-	private ThirdAppDingtalkServiceImpl dingtalkService;
-	@Autowired
-	private ThirdAppFeishuServiceImpl feishuService;
-	@Autowired
-	ISysCategoryService sysCategoryService;
-	@Autowired
 	private ISysUserService sysUserService;
-	@Autowired
-	private ISysDataLogService sysDataLogService;
 	@Autowired
 	private ISysRoleService sysRoleService;
 	@Autowired
@@ -170,8 +98,6 @@ public class SysBaseApiImpl implements ISysBaseAPI {
 	@Autowired
 	private IDictTableWhiteListHandler dictTableWhiteListHandler;
 
-	@Autowired
-	private ISysAnnouncementService sysAnnouncementService;
 
     @Autowired
     IAiragFlowService airagFlowService;
@@ -478,299 +404,6 @@ public class SysBaseApiImpl implements ISysBaseAPI {
 	}
 
 	@Override
-	public void sendSysAnnouncement(MessageDTO message) {
-		this.sendSysAnnouncement(message.getFromUser(),
-				message.getToUser(),
-				message.getTitle(),
-				message.getContent(),
-				message.getCategory(),
-                message.getNoticeType());
-		try {
-			// 同步发送第三方APP消息
-			wechatEnterpriseService.sendMessage(message, true);
-			dingtalkService.sendMessage(message, true);
-			feishuService.sendMessage(message, true);
-		} catch (Exception e) {
-			log.error("同步发送第三方APP消息失败！", e);
-		}
-	}
-
-	@Override
-	public void sendBusAnnouncement(BusMessageDTO message) {
-		sendBusAnnouncement(message.getFromUser(),
-				message.getToUser(),
-				message.getTitle(),
-				message.getContent(),
-				message.getCategory(),
-				message.getBusType(),
-				message.getBusId(),
-				message.getNoticeType());
-		try {
-			// 同步发送第三方APP消息
-			wechatEnterpriseService.sendMessage(message, true);
-			dingtalkService.sendMessage(message, true);
-			feishuService.sendMessage(message, true);
-		} catch (Exception e) {
-			log.error("同步发送第三方APP消息失败！", e);
-		}
-	}
-
-	@Override
-	public void sendTemplateAnnouncement(TemplateMessageDTO message) {
-		String templateCode = message.getTemplateCode();
-		String title = message.getTitle();
-		Map<String,String> tmplateParam = message.getTemplateParam();
-		String fromUser = message.getFromUser();
-		String toUser = message.getToUser();
-
-		List<SysMessageTemplate> sysSmsTemplates = sysMessageTemplateService.selectByCode(templateCode);
-		if(sysSmsTemplates==null||sysSmsTemplates.size()==0){
-			throw new JeecgBootException("消息模板不存在，模板编码："+templateCode);
-		}
-		SysMessageTemplate sysSmsTemplate = sysSmsTemplates.get(0);
-		//模板标题
-		title = title==null?sysSmsTemplate.getTemplateName():title;
-		//模板内容
-		String content = sysSmsTemplate.getTemplateContent();
-		if(tmplateParam!=null) {
-			for (Map.Entry<String, String> entry : tmplateParam.entrySet()) {
-				String str = "${" + entry.getKey() + "}";
-				if(oConvertUtils.isNotEmpty(title)){
-					title = title.replace(str, entry.getValue());
-				}
-				content = content.replace(str, entry.getValue());
-			}
-		}
-		String mobileOpenUrl = null;
-		if(tmplateParam!=null && oConvertUtils.isNotEmpty(tmplateParam.get(CommonConstant.MSG_HREF_URL))){
-			mobileOpenUrl = tmplateParam.get(CommonConstant.MSG_HREF_URL);
-		}
-		SysAnnouncement announcement = new SysAnnouncement();
-		announcement.setTitile(title);
-		announcement.setMsgContent(content);
-		announcement.setSender(fromUser);
-		announcement.setPriority(CommonConstant.PRIORITY_M);
-		announcement.setMsgType(CommonConstant.MSG_TYPE_UESR);
-		announcement.setSendStatus(CommonConstant.HAS_SEND);
-		announcement.setSendTime(new Date());
-		announcement.setMsgCategory(CommonConstant.MSG_CATEGORY_2);
-		announcement.setDelFlag(String.valueOf(CommonConstant.DEL_FLAG_0));
-       // 代码逻辑说明: [QQYUN-12999]系统通知，系统通知时间更新，但是排到下面了
-		announcement.setIzTop(CommonConstant.IZ_TOP_0);
-  		sysAnnouncementMapper.insert(announcement);
-		// 2.插入用户通告阅读标记表记录
-		String userId = toUser;
-		String[] userIds = userId.split(",");
-		String anntId = announcement.getId();
-		for(int i=0;i<userIds.length;i++) {
-			if(oConvertUtils.isNotEmpty(userIds[i])) {
-				SysUser sysUser = userMapper.getUserByName(userIds[i]);
-				if(sysUser==null) {
-					continue;
-				}
-				SysAnnouncementSend announcementSend = new SysAnnouncementSend();
-				announcementSend.setAnntId(anntId);
-				announcementSend.setUserId(sysUser.getId());
-				announcementSend.setReadFlag(CommonConstant.NO_READ_FLAG);
-				sysAnnouncementSendMapper.insert(announcementSend);
-				JSONObject obj = new JSONObject();
-				obj.put(WebsocketConst.MSG_CMD, WebsocketConst.CMD_USER);
-				obj.put(WebsocketConst.MSG_USER_ID, sysUser.getId());
-				obj.put(WebsocketConst.MSG_ID, announcement.getId());
-				obj.put(WebsocketConst.MSG_TXT, announcement.getTitile());
-				webSocket.sendMessage(sysUser.getId(), obj.toJSONString());
-			}
-		}
-		try {
-			// 同步企业微信、钉钉的消息通知
-			dingtalkService.sendActionCardMessage(announcement, mobileOpenUrl, true);
-			wechatEnterpriseService.sendTextCardMessage(announcement, mobileOpenUrl, true);
-			feishuService.sendAnnouncementMessage(announcement, mobileOpenUrl, true);
-		} catch (Exception e) {
-			log.error("同步发送第三方APP消息失败！", e);
-		}
-
-	}
-
-	@Override
-	public void sendBusTemplateAnnouncement(BusTemplateMessageDTO message) {
-		String templateCode = message.getTemplateCode();
-		String title = message.getTitle();
-		Map<String,String> tmplateParam = message.getTemplateParam();
-		String fromUser = message.getFromUser();
-		String toUser = message.getToUser();
-		String busId = message.getBusId();
-		String busType = message.getBusType();
-
-		List<SysMessageTemplate> sysSmsTemplates = sysMessageTemplateService.selectByCode(templateCode);
-		if(sysSmsTemplates==null||sysSmsTemplates.size()==0){
-			throw new JeecgBootException("消息模板不存在，模板编码："+templateCode);
-		}
-		SysMessageTemplate sysSmsTemplate = sysSmsTemplates.get(0);
-		//模板标题
-		title = title==null?sysSmsTemplate.getTemplateName():title;
-		//模板内容
-		String content = sysSmsTemplate.getTemplateContent();
-		if(tmplateParam!=null) {
-			for (Map.Entry<String, String> entry : tmplateParam.entrySet()) {
-				String str = "${" + entry.getKey() + "}";
-				if (entry.getValue() != null) {
-					title = title.replace(str, entry.getValue());
-					content = content.replace(str, entry.getValue());
-				}
-			}
-		}
-		SysAnnouncement announcement = new SysAnnouncement();
-		announcement.setTitile(title);
-		announcement.setMsgContent(content);
-		announcement.setSender(fromUser);
-		announcement.setPriority(CommonConstant.PRIORITY_M);
-		announcement.setMsgType(CommonConstant.MSG_TYPE_UESR);
-		announcement.setSendStatus(CommonConstant.HAS_SEND);
-		announcement.setSendTime(new Date());
-		// 代码逻辑说明: [QQYUN-12999]系统通知，系统通知时间更新，但是排到下面了
-		announcement.setIzTop(CommonConstant.IZ_TOP_0);
-		if(tmplateParam!=null && oConvertUtils.isNotEmpty(tmplateParam.get(CommonSendStatus.MSG_ABSTRACT_JSON))){
-			announcement.setMsgAbstract(tmplateParam.get(CommonSendStatus.MSG_ABSTRACT_JSON));
-		}
-		String mobileOpenUrl = null;
-		if(tmplateParam!=null && oConvertUtils.isNotEmpty(tmplateParam.get(CommonConstant.MSG_HREF_URL))){
-			mobileOpenUrl = tmplateParam.get(CommonConstant.MSG_HREF_URL);
-		}
-
-		// 如果传递扩展json，说明是个性化业务，有意见remark则设置为通知内容
-		if(oConvertUtils.isJson(announcement.getMsgAbstract())) {
-			// 获取announcement.getMsgAbstract()的字段remark
-			JSONObject jsonObject = JSON.parseObject(announcement.getMsgAbstract());
-			String remark = jsonObject.containsKey("remark")? jsonObject.getString("remark"): null;
-			if(oConvertUtils.isNotEmpty(remark)){
-				announcement.setMsgContent(remark);
-			}
-		}
-
-		announcement.setMsgCategory(CommonConstant.MSG_CATEGORY_2);
-		announcement.setDelFlag(String.valueOf(CommonConstant.DEL_FLAG_0));
-		announcement.setBusId(busId);
-		announcement.setBusType(busType);
-		announcement.setOpenType(SysAnnmentTypeEnum.getByType(busType).getOpenType());
-		announcement.setOpenPage(SysAnnmentTypeEnum.getByType(busType).getOpenPage());
-		sysAnnouncementMapper.insert(announcement);
-		// 2.插入用户通告阅读标记表记录
-		String userId = toUser;
-		String[] userIds = userId.split(",");
-		String anntId = announcement.getId();
-		for(int i=0;i<userIds.length;i++) {
-			if(oConvertUtils.isNotEmpty(userIds[i])) {
-				SysUser sysUser = userMapper.getUserByName(userIds[i]);
-				if(sysUser==null) {
-					continue;
-				}
-				SysAnnouncementSend announcementSend = new SysAnnouncementSend();
-				announcementSend.setAnntId(anntId);
-				announcementSend.setUserId(sysUser.getId());
-				announcementSend.setReadFlag(CommonConstant.NO_READ_FLAG);
-				sysAnnouncementSendMapper.insert(announcementSend);
-				JSONObject obj = new JSONObject();
-				obj.put(WebsocketConst.MSG_CMD, WebsocketConst.CMD_USER);
-				obj.put(WebsocketConst.MSG_USER_ID, sysUser.getId());
-				obj.put(WebsocketConst.MSG_ID, announcement.getId());
-				obj.put(WebsocketConst.MSG_TXT, announcement.getTitile());
-				webSocket.sendMessage(sysUser.getId(), obj.toJSONString());
-			}
-		}
-		try {
-			// 钉钉的消息通知
-			dingtalkService.sendActionCardMessage(announcement, mobileOpenUrl, true);
-			// 企业微信通知
-			wechatEnterpriseService.sendTextCardMessage(announcement, mobileOpenUrl, true);
-			feishuService.sendAnnouncementMessage(announcement, mobileOpenUrl, true);
-			// Uniapp手机端消息推送
-			PushMessageDTO pushMessageDTO = new PushMessageDTO();
-			pushMessageDTO.setTitle(announcement.getTitile());
-			pushMessageDTO.setContent(announcement.getMsgContent());
-			pushMessageDTO.setPayload(new HashMap<>(message.getTemplateParam()));
-			pushMessageDTO.setUsernames(Arrays.asList(toUser));
-			this.uniPushMsgToUser(pushMessageDTO);
-		} catch (Exception e) {
-			log.error("同步发送第三方APP消息失败！", e);
-		}
-
-	}
-
-	@Override
-	public String parseTemplateByCode(TemplateDTO templateDTO) {
-		String templateCode = templateDTO.getTemplateCode();
-		Map<String, String> map = templateDTO.getTemplateParam();
-		List<SysMessageTemplate> sysSmsTemplates = sysMessageTemplateService.selectByCode(templateCode);
-		if(sysSmsTemplates==null||sysSmsTemplates.size()==0){
-			throw new JeecgBootException("消息模板不存在，模板编码："+templateCode);
-		}
-		SysMessageTemplate sysSmsTemplate = sysSmsTemplates.get(0);
-		//模板内容
-		String content = sysSmsTemplate.getTemplateContent();
-		if(map!=null) {
-			for (Map.Entry<String, String> entry : map.entrySet()) {
-				String str = "${" + entry.getKey() + "}";
-				content = content.replace(str, entry.getValue());
-			}
-		}
-		return content;
-	}
-
-	@Override
-	public void updateSysAnnounReadFlag(String busType, String busId) {
-		SysAnnouncement announcement = sysAnnouncementMapper.selectOne(new QueryWrapper<SysAnnouncement>().eq("bus_type",busType).eq("bus_id",busId));
-		if(announcement != null){
-			LoginUser sysUser = (LoginUser)SecurityUtils.getSubject().getPrincipal();
-			String userId = sysUser.getId();
-			LambdaUpdateWrapper<SysAnnouncementSend> updateWrapper = new UpdateWrapper().lambda();
-			updateWrapper.set(SysAnnouncementSend::getReadFlag, CommonConstant.HAS_READ_FLAG);
-			updateWrapper.set(SysAnnouncementSend::getReadTime, new Date());
-			updateWrapper.eq(SysAnnouncementSend::getAnntId,announcement.getId());
-			updateWrapper.eq(SysAnnouncementSend::getUserId,userId);
-			//updateWrapper.last("where annt_id ='"+announcement.getId()+"' and user_id ='"+userId+"'");
-			SysAnnouncementSend announcementSend = new SysAnnouncementSend();
-			sysAnnouncementSendMapper.update(announcementSend, updateWrapper);
-		}
-	}
-
-	/**
-	 * 获取数据库类型
-	 * @param dataSource
-	 * @return
-	 * @throws SQLException
-	 */
-	private String getDatabaseTypeByDataSource(DataSource dataSource) throws SQLException{
-		if("".equals(DB_TYPE)) {
-			Connection connection = dataSource.getConnection();
-			try {
-				DatabaseMetaData md = connection.getMetaData();
-				String dbType = md.getDatabaseProductName().toLowerCase();
-				if(dbType.indexOf(DataBaseConstant.DB_TYPE_MYSQL.toLowerCase())>=0) {
-					DB_TYPE = DataBaseConstant.DB_TYPE_MYSQL;
-				}else if(dbType.indexOf(DataBaseConstant.DB_TYPE_ORACLE.toLowerCase())>=0) {
-					DB_TYPE = DataBaseConstant.DB_TYPE_ORACLE;
-				}else if(dbType.indexOf(DataBaseConstant.DB_TYPE_SQLSERVER.toLowerCase())>=0||dbType.indexOf(DataBaseConstant.DB_TYPE_SQL_SERVER_BLANK)>=0) {
-					DB_TYPE = DataBaseConstant.DB_TYPE_SQLSERVER;
-				}else if(dbType.indexOf(DataBaseConstant.DB_TYPE_POSTGRESQL.toLowerCase())>=0) {
-					DB_TYPE = DataBaseConstant.DB_TYPE_POSTGRESQL;
-				}else if(dbType.indexOf(DataBaseConstant.DB_TYPE_MARIADB.toLowerCase())>=0) {
-					DB_TYPE = DataBaseConstant.DB_TYPE_MARIADB;
-				}else {
-					log.error("数据库类型:[" + dbType + "]不识别!");
-					//throw new JeecgBootException("数据库类型:["+dbType+"]不识别!");
-				}
-			} catch (Exception e) {
-				log.error(e.getMessage(), e);
-			}finally {
-				connection.close();
-			}
-		}
-		return DB_TYPE;
-
-	}
-
-	@Override
 	public List<DictModel> queryAllDict() {
 		// 查询并排序
 		QueryWrapper<SysDict> queryWrapper = new QueryWrapper<SysDict>();
@@ -783,13 +416,6 @@ public class SysBaseApiImpl implements ISysBaseAPI {
 		}
 
 		return list;
-	}
-
-	@Override
-	public List<SysCategoryModel> queryAllSysCategory() {
-		List<SysCategory> ls = categoryMapper.selectList(null);
-		List<SysCategoryModel> res = oConvertUtils.entityListToModelList(ls,SysCategoryModel.class);
-		return res;
 	}
 
 	@Override
@@ -901,28 +527,6 @@ public class SysBaseApiImpl implements ISysBaseAPI {
 	}
 
 	@Override
-	public DynamicDataSourceModel getDynamicDbSourceById(String dbSourceId) {
-		SysDataSource dbSource = dataSourceService.getById(dbSourceId);
-		if(dbSource!=null && StringUtils.isNotBlank(dbSource.getDbPassword())){
-			String dbPassword = dbSource.getDbPassword();
-			String decodedStr = SecurityUtil.jiemi(dbPassword);
-			dbSource.setDbPassword(decodedStr);
-		}
-		return new DynamicDataSourceModel(dbSource);
-	}
-
-	@Override
-	public DynamicDataSourceModel getDynamicDbSourceByCode(String dbSourceCode) {
-		SysDataSource dbSource = dataSourceService.getOne(new LambdaQueryWrapper<SysDataSource>().eq(SysDataSource::getCode, dbSourceCode));
-		if(dbSource!=null && StringUtils.isNotBlank(dbSource.getDbPassword())){
-			String dbPassword = dbSource.getDbPassword();
-			String decodedStr = SecurityUtil.jiemi(dbPassword);
-			dbSource.setDbPassword(decodedStr);
-		}
-		return new DynamicDataSourceModel(dbSource);
-	}
-
-	@Override
 	public List<String> getDeptHeadByDepId(String deptId) {
 		log.debug(" getDeptHeadByDepId 根据部门ID获取负责人，deptId：{}", deptId);
 		if(oConvertUtils.isEmpty(deptId)){
@@ -966,13 +570,6 @@ public class SysBaseApiImpl implements ISysBaseAPI {
 	}
 
 	@Override
-	public void sendWebSocketMsg(String[] userIds, String cmd) {
-		JSONObject obj = new JSONObject();
-		obj.put(WebsocketConst.MSG_CMD, cmd);
-		webSocket.sendMessage(userIds, obj.toJSONString());
-	}
-
-	@Override
 	public List<UserAccountInfo> queryAllUserByIds(String[] userIds) {
 		QueryWrapper<SysUser> queryWrapper = new QueryWrapper<SysUser>().eq("status",1).eq("del_flag",0);
 		queryWrapper.in("id",userIds);
@@ -984,19 +581,6 @@ public class SysBaseApiImpl implements ISysBaseAPI {
 			loginUsers.add(loginUser);
 		}
 		return loginUsers;
-	}
-
-	/**
-	 * 推送签到人员信息
-	 * @param userId
-	 */
-	@Override
-	public void meetingSignWebsocket(String userId) {
-		JSONObject obj = new JSONObject();
-		obj.put(WebsocketConst.MSG_CMD, WebsocketConst.CMD_SIGN);
-		obj.put(WebsocketConst.MSG_USER_ID,userId);
-		//TODO 目前全部推送，后面修改
-		webSocket.sendMessage(obj.toJSONString());
 	}
 
 	@Override
@@ -1390,190 +974,6 @@ public class SysBaseApiImpl implements ISysBaseAPI {
 	}
 
 	/**
-     * 发消息
-     *
-     * @param fromUser
-     * @param toUser
-     * @param title
-     * @param msgContent
-     * @param setMsgCategory
-     * @param noticeType
-     */
-	private void sendSysAnnouncement(String fromUser, String toUser, String title, String msgContent, String setMsgCategory, String noticeType) {
-		SysAnnouncement announcement = new SysAnnouncement();
-		announcement.setTitile(title);
-		announcement.setMsgContent(msgContent);
-		announcement.setSender(fromUser);
-		announcement.setPriority(CommonConstant.PRIORITY_M);
-		announcement.setMsgType(CommonConstant.MSG_TYPE_UESR);
-		announcement.setSendStatus(CommonConstant.HAS_SEND);
-		announcement.setSendTime(new Date());
-		announcement.setMsgCategory(setMsgCategory);
-		announcement.setDelFlag(String.valueOf(CommonConstant.DEL_FLAG_0));
-		// 代码逻辑说明: [QQYUN-12999]系统通知，系统通知时间更新，但是排到下面了
-		announcement.setIzTop(CommonConstant.IZ_TOP_0);
-		if(oConvertUtils.isEmpty(noticeType)){
-            noticeType = NoticeTypeEnum.NOTICE_TYPE_SYSTEM.getValue();
-        }
-        announcement.setNoticeType(noticeType);
-		sysAnnouncementMapper.insert(announcement);
-		// 2.插入用户通告阅读标记表记录
-		String userId = toUser;
-		String[] userIds = userId.split(",");
-		String anntId = announcement.getId();
-		for(int i=0;i<userIds.length;i++) {
-			if(oConvertUtils.isNotEmpty(userIds[i])) {
-				SysUser sysUser = userMapper.getUserByName(userIds[i]);
-				if(sysUser==null) {
-					continue;
-				}
-				SysAnnouncementSend announcementSend = new SysAnnouncementSend();
-				announcementSend.setAnntId(anntId);
-				announcementSend.setUserId(sysUser.getId());
-				announcementSend.setReadFlag(CommonConstant.NO_READ_FLAG);
-				sysAnnouncementSendMapper.insert(announcementSend);
-				JSONObject obj = new JSONObject();
-				obj.put(WebsocketConst.MSG_CMD, WebsocketConst.CMD_USER);
-				obj.put(WebsocketConst.MSG_USER_ID, sysUser.getId());
-				obj.put(WebsocketConst.MSG_ID, announcement.getId());
-				obj.put(WebsocketConst.MSG_TXT, announcement.getTitile());
-				obj.put(CommonConstant.NOTICE_TYPE, noticeType);
-				webSocket.sendMessage(sysUser.getId(), obj.toJSONString());
-			}
-		}
-
-	}
-
-	/**
-	 * 发消息 带业务参数
-	 * @param fromUser
-	 * @param toUser
-	 * @param title
-	 * @param msgContent
-	 * @param setMsgCategory
-	 * @param busType
-	 * @param busId
-	 * @param noticeType 消息类型,for [JHHB-136]【vue3】协同工作系统消息需要添加一个类型
-	 */
-	private void sendBusAnnouncement(String fromUser, String toUser, String title, String msgContent, String setMsgCategory, String busType, String busId, String noticeType) {
-		SysAnnouncement announcement = new SysAnnouncement();
-		announcement.setTitile(title);
-		announcement.setMsgContent(msgContent);
-		announcement.setSender(fromUser);
-		announcement.setPriority(CommonConstant.PRIORITY_M);
-		announcement.setMsgType(CommonConstant.MSG_TYPE_UESR);
-		announcement.setSendStatus(CommonConstant.HAS_SEND);
-		announcement.setSendTime(new Date());
-		announcement.setMsgCategory(setMsgCategory);
-		announcement.setDelFlag(String.valueOf(CommonConstant.DEL_FLAG_0));
-		announcement.setBusId(busId);
-		announcement.setBusType(busType);
-
-		// 代码逻辑说明: busType为空时，报错
-		if(oConvertUtils.isNotEmpty(busType)){
-			announcement.setOpenType(SysAnnmentTypeEnum.getByType(busType).getOpenType());
-			announcement.setOpenPage(SysAnnmentTypeEnum.getByType(busType).getOpenPage());
-		}
-
-		// 代码逻辑说明: [JHHB-136]【vue3】协同工作系统消息需要添加一个类型------------
-		if(oConvertUtils.isEmpty(noticeType)){
-			noticeType = NoticeTypeEnum.NOTICE_TYPE_FLOW.getValue();
-		}
-		announcement.setNoticeType(noticeType);
-		// 代码逻辑说明: [QQYUN-12999]系统通知，系统通知时间更新，但是排到下面了
-		announcement.setIzTop(CommonConstant.IZ_TOP_0);
-		sysAnnouncementMapper.insert(announcement);
-		// 2.插入用户通告阅读标记表记录
-		String userId = toUser;
-		String[] userIds = userId.split(",");
-		String anntId = announcement.getId();
-		for(int i=0;i<userIds.length;i++) {
-			if(oConvertUtils.isNotEmpty(userIds[i])) {
-				SysUser sysUser = userMapper.getUserByName(userIds[i]);
-				if(sysUser==null) {
-					continue;
-				}
-				SysAnnouncementSend announcementSend = new SysAnnouncementSend();
-				announcementSend.setAnntId(anntId);
-				announcementSend.setUserId(sysUser.getId());
-				announcementSend.setReadFlag(CommonConstant.NO_READ_FLAG);
-				sysAnnouncementSendMapper.insert(announcementSend);
-				JSONObject obj = new JSONObject();
-				obj.put(WebsocketConst.MSG_CMD, WebsocketConst.CMD_USER);
-				obj.put(WebsocketConst.MSG_USER_ID, sysUser.getId());
-				obj.put(WebsocketConst.MSG_ID, announcement.getId());
-				obj.put(WebsocketConst.MSG_TXT, announcement.getTitile());
-				obj.put(CommonConstant.NOTICE_TYPE, NoticeTypeEnum.NOTICE_TYPE_FLOW.getValue());
-				webSocket.sendMessage(sysUser.getId(), obj.toJSONString());
-			}
-		}
-	}
-
-	/**
-	 * 发送邮件消息
-	 * @param email
-	 * @param title
-	 * @param content
-	 */
-	@Override
-	public void sendEmailMsg(String email, String title, String content) {
-			EmailSendMsgHandle emailHandle=new EmailSendMsgHandle();
-			emailHandle.sendMsg(email, title, content);
-	}
-	/**
-	 * 发送短信消息
-	 * @param phone 手机号
-	 * @param param 模版参数
-	 * @param dySmsEnum 短信模版
-	 */
-	@Override
-	public void sendSmsMsg(String phone, JSONObject param,DySmsEnum dySmsEnum) {
-        try {
-			log.info(" 发送短信消息 phone = {}", phone);
-			log.info(" 发送短信消息 param = {}", param);
-            DySmsHelper.sendSms(phone, param,dySmsEnum);
-        } catch (ClientException e) {
-			e.printStackTrace();
-        }
-    }
-
-	/**
-	 * 发送html模版邮件消息
-	 * @param email
-	 * @param title
-	 * @param emailTemplateEnum
-	 * @param params
-	 */
-	@Override
-	public void sendHtmlTemplateEmail(String email, String title, EmailTemplateEnum emailTemplateEnum,JSONObject params) {
-		EmailSendMsgHandle emailHandle=new EmailSendMsgHandle();
-		String htmlText="";
-		try{
-			//获取模板实例
-			Configuration configuration = new Configuration(Configuration.DEFAULT_INCOMPATIBLE_IMPROVEMENTS);
-			//设置模板文件的目录
-			String url = emailTemplateEnum.getUrl();
-			configuration.setClassForTemplateLoading(this.getClass(), url.substring(0,url.lastIndexOf("/")));
-			configuration.setDefaultEncoding("UTF-8");
-			//空值报错设置
-			configuration.setClassicCompatible(true);
-			configuration.setNewBuiltinClassResolver(TemplateClassResolver.SAFER_RESOLVER);
-			Template template = configuration.getTemplate(url.substring(url.lastIndexOf("/")));
-			//解析模板文件
-			htmlText= FreeMarkerTemplateUtils.processTemplateIntoString(template, params);
-		}catch(IOException e){
-			e.printStackTrace();
-		}catch(TemplateException e){
-			e.printStackTrace();
-		}catch(Exception e){
-			e.printStackTrace();
-		}
-
-		log.debug("Email Html Text：{}", htmlText);
-		emailHandle.sendMsg(email, title, htmlText);
-	}
-
-	/**
 	 * 获取公司下级部门和所有用户id信息
 	 * @param orgCode
 	 * @return
@@ -1609,22 +1009,6 @@ public class SysBaseApiImpl implements ISysBaseAPI {
 			return list;
 		}
 		return null;
-	}
-
-	/**
-	 * 查询分类字典翻译
-	 *
-	 * @param ids 分类字典表id
-	 * @return
-	 */
-	@Override
-	public List<String> loadCategoryDictItem(String ids) {
-		return sysCategoryService.loadDictItem(ids, false);
-	}
-
-	@Override
-	public List<String> loadCategoryDictItemByNames(String names, boolean delNotExist) {
-		return sysCategoryService.loadDictItemByNames(names, delNotExist);
 	}
 
 	/**
@@ -1711,119 +1095,6 @@ public class SysBaseApiImpl implements ISysBaseAPI {
 	}
 
 	//-------------------------------------流程节点发送模板消息-----------------------------------------------
-	@Autowired
-	private QywxSendMsgHandle qywxSendMsgHandle;
-
-	@Autowired
-	private SystemSendMsgHandle systemSendMsgHandle;
-
-	@Autowired
-	private EmailSendMsgHandle emailSendMsgHandle;
-
-	@Autowired
-	private DdSendMsgHandle ddSendMsgHandle;
-	@Autowired
-	private FsSendMsgHandle fsSendMsgHandle;
-	@Autowired
-	private SmsSendMsgHandle smsSendMsgHandle;
-
-	@Override
-	public void sendTemplateMessage(MessageDTO message) {
-		String messageType = message.getType();
-		log.debug(" 【万能通用】推送消息 messageType = {}", messageType);
-		// 代码逻辑说明: 将模板解析代码移至消息发送, 而不是调用的地方
-		String templateCode = message.getTemplateCode();
-		if(oConvertUtils.isNotEmpty(templateCode)){
-			SysMessageTemplate templateEntity = getTemplateEntity(templateCode);
-			boolean isMarkdown = CommonConstant.MSG_TEMPLATE_TYPE_MD.equals(templateEntity.getTemplateType());
-			String content = templateEntity.getTemplateContent();
-			if(oConvertUtils.isNotEmpty(content) && null!=message.getData()){
-				content = FreemarkerParseFactory.parseTemplateContent(content, message.getData(), isMarkdown);
-			}
-			message.setIsMarkdown(isMarkdown);
-			message.setContent(content);
-		}
-		if(oConvertUtils.isEmpty(message.getContent())){
-			log.error("发送消息失败,消息内容为空！");
-			throw new JeecgBootException("发送消息失败,消息内容为空！");
-		}
-
-		if(MessageTypeEnum.XT.getType().equals(messageType)){
-			if (message.isMarkdown()) {
-				// 系统消息要解析Markdown
-				message.setContent(HTMLUtils.parseMarkdown(message.getContent()));
-			}
-			systemSendMsgHandle.sendMessage(message);
-		}else if(MessageTypeEnum.YJ.getType().equals(messageType)){
-			if (message.isMarkdown()) {
-				// 邮件消息要解析Markdown
-				message.setContent(HTMLUtils.parseMarkdown(message.getContent()));
-			}
-			// 代码逻辑说明: 【QQYUN-8523】敲敲云发邮件通知，不稳定---
-			if(message.getIsTimeJob() != null && message.getIsTimeJob()){
-				emailSendMsgHandle.sendEmailMessage(message);
-			}else{
-				emailSendMsgHandle.sendMessage(message);
-			}
-		}else if(MessageTypeEnum.DD.getType().equals(messageType)){
-			MSG_THREAD_POOL.execute(() -> ddSendMsgHandle.sendMessage(message));
-		}else if(MessageTypeEnum.QYWX.getType().equals(messageType)){
-			MSG_THREAD_POOL.execute(() -> qywxSendMsgHandle.sendMessage(message));
-		}else if(MessageTypeEnum.FS.getType().equals(messageType)){
-			MSG_THREAD_POOL.execute(() -> fsSendMsgHandle.sendMessage(message));
-		}else if(MessageTypeEnum.DX.getType().equals(messageType)){
-			MSG_THREAD_POOL.execute(() -> smsSendMsgHandle.sendMessage(message));
-		}
-	}
-
-	@Override
-	public String getTemplateContent(String code) {
-		List<SysMessageTemplate> list = sysMessageTemplateService.selectByCode(code);
-		if(list==null || list.size()==0){
-			return null;
-		}
-		return list.get(0).getTemplateContent();
-	}
-
-	/**
-	 * 获取模板内容，解析markdown
-	 *
-	 * @param code
-	 * @return
-	 */
-	public SysMessageTemplate getTemplateEntity(String code) {
-		List<SysMessageTemplate> list = sysMessageTemplateService.selectByCode(code);
-		if (list == null || list.size() == 0) {
-			return null;
-		}
-		return list.get(0);
-	}
-
-	//-------------------------------------流程节点发送模板消息-----------------------------------------------
-
-	@Override
-	public void saveDataLog(DataLogDTO dataLogDto) {
-		try {
-			SysDataLog entity = new SysDataLog();
-			entity.setDataTable(dataLogDto.getTableName());
-			entity.setDataId(dataLogDto.getDataId());
-			entity.setDataContent(dataLogDto.getContent());
-			entity.setType(dataLogDto.getType());
-			entity.setDataVersion("1");
-			if (oConvertUtils.isNotEmpty(dataLogDto.getCreateBy())) {
-				entity.setCreateBy(dataLogDto.getCreateBy());
-			}
-			if (oConvertUtils.isNotEmpty(dataLogDto.getCreateName())) {
-				entity.setCreateName(dataLogDto.getCreateName());
-			} else {
-				entity.autoSetCreateName();
-			}
-			sysDataLogService.save(entity);
-		} catch (Exception e) {
-			log.warn(e.getMessage(), e);
-			//e.printStackTrace();
-		}
-	}
 
     @Override
     public void updateAvatar(LoginUser loginUser) {
@@ -1834,14 +1105,6 @@ public class SysBaseApiImpl implements ISysBaseAPI {
 		sysUser.setAvatar(loginUser.getAvatar()); // 设置要更新的字段
 		sysUserService.update(sysUser, updateWrapper);
     }
-
-	@Override
-	public void sendAppChatSocket(String userId) {
-		JSONObject obj = new JSONObject();
-		obj.put(WebsocketConst.MSG_CMD, WebsocketConst.MSG_CHAT);
-		obj.put(WebsocketConst.MSG_USER_ID, userId);
-		webSocket.sendMessage(userId, obj.toJSONString());
-	}
 
 	@Override
 	public String getRoleCodeById(String id) {
@@ -2077,59 +1340,6 @@ public class SysBaseApiImpl implements ISysBaseAPI {
 		}
 	}
 
-	/**
-	 * 自动发布流程
-	 * @param dataId
-	 * @param currentUserName
-	 */
-	@Override
-	public void announcementAutoRelease(String dataId, String currentUserName) {
-		//根据ID查询通知公告
-		SysAnnouncement sysAnnouncement = sysAnnouncementService.getById(dataId);
-		//流程通过后自动发布通告
-		sysAnnouncement.setSendStatus(CommonSendStatus.PUBLISHED_STATUS_1);
-		sysAnnouncement.setSendTime(new Date());
-		sysAnnouncement.setSender(currentUserName);
-		boolean ok = sysAnnouncementService.updateById(sysAnnouncement);
-		//推送通知消息
-		if(ok) {
-			if(sysAnnouncement.getMsgType().equals(CommonConstant.MSG_TYPE_ALL)) {
-				// 补全公告和用户之前的关系
-				sysAnnouncementService.batchInsertSysAnnouncementSend(sysAnnouncement.getId(), sysAnnouncement.getTenantId());
-
-				// 推送websocket通知
-				JSONObject obj = new JSONObject();
-				obj.put(WebsocketConst.MSG_CMD, WebsocketConst.CMD_TOPIC);
-				obj.put(WebsocketConst.MSG_ID, sysAnnouncement.getId());
-				obj.put(WebsocketConst.MSG_TXT, sysAnnouncement.getTitile());
-				webSocket.sendMessage(obj.toJSONString());
-			}else {
-				// 2.插入用户通告阅读标记表记录
-				String userId = sysAnnouncement.getUserIds();
-				String[] userIds = userId.substring(0, (userId.length()-1)).split(",");
-				JSONObject obj = new JSONObject();
-				obj.put(WebsocketConst.MSG_CMD, WebsocketConst.CMD_USER);
-				obj.put(WebsocketConst.MSG_ID, sysAnnouncement.getId());
-				obj.put(WebsocketConst.MSG_TXT, sysAnnouncement.getTitile());
-				webSocket.sendMessage(userIds, obj.toJSONString());
-			}
-			try {
-				// 同步企业微信、钉钉的消息通知
-				Response<String> dtResponse = dingtalkService.sendActionCardMessage(sysAnnouncement, null, true);
-				wechatEnterpriseService.sendTextCardMessage(sysAnnouncement, null,true);
-				feishuService.sendAnnouncementMessage(sysAnnouncement, null, true);
-
-				if (dtResponse != null && dtResponse.isSuccess()) {
-					String taskId = dtResponse.getResult();
-					sysAnnouncement.setDtTaskId(taskId);
-					sysAnnouncementService.updateById(sysAnnouncement);
-				}
-			} catch (Exception e) {
-				log.error("同步发送第三方APP消息失败：", e);
-			}
-		}
-	}
-
 	@Override
 	public SysDepartModel queryCompByOrgCode(String orgCode) {
 		AssertUtils.assertNotEmpty("请输入部门编码",orgCode);
@@ -2204,83 +1414,6 @@ public class SysBaseApiImpl implements ISysBaseAPI {
 	}
 
 	/**
-	 * uniPush推送消息给APP用户
-	 * @param pushMessageDTO
-	 */
-	@Override
-	public void uniPushMsgToUser(PushMessageDTO pushMessageDTO) {
-		//jeecg.unicloud.pushUrl 未配置时视为推送功能未启用，直接跳过（避免定时消息等场景反复刷警告日志）
-		if(oConvertUtils.isEmpty(jeecgPushUrl) || "''".equals(jeecgPushUrl) || "??".equals(jeecgPushUrl) ){
-			log.warn("yml配置项: jeecg.unicloud.pushUrl 未设置，APP消息UniPush推送功能未启用！");
-			return;
-		}
-		log.info("UniappPush推送URL:{}", jeecgPushUrl);
-		try {
-			// 获取推送的用户信息
-			List<String> usernames = pushMessageDTO.getUsernames();
-			List<String> userIds = pushMessageDTO.getUserIds();
-
-			// 构建clientIds
-			List<String> clientIds = getClientIds(usernames, userIds);
-
-			// 构建请求参数
-			Map<String, Object> requestBody = new HashMap<>();
-			requestBody.put("title", pushMessageDTO.getTitle());
-			requestBody.put("content", pushMessageDTO.getContent());
-			requestBody.put("data", pushMessageDTO.getPayload());
-			requestBody.put("request_id", String.valueOf(System.currentTimeMillis()));
-
-			HttpHeaders headers = new HttpHeaders();
-			headers.setContentType(MediaType.APPLICATION_JSON);
-
-			// 全用户推送不需要clientIds，指定用户推送需要设置clientIds
-			boolean isAllUserPush = CommonConstant.MSG_TYPE_ALL.equals(pushMessageDTO.getPushType());
-			if (!isAllUserPush) {
-				if (CollectionUtils.isEmpty(clientIds)) {
-					log.warn("UniPush消息推送clientIds为空");
-					return;
-				}
-				requestBody.put("cids", clientIds);
-			}
-
-			// 统一推送逻辑
-			HttpEntity<Map<String, Object>> request = new HttpEntity<>(requestBody, headers);
-			ResponseEntity<Map> response = restTemplate.postForEntity(jeecgPushUrl, request, Map.class);
-
-			// 统一处理响应
-			String pushType = isAllUserPush ? "全用户" : "单用户";
-			if (response.getStatusCode().is2xxSuccessful()) {
-				log.info("{} UniPush消息推送成功 返回response:{}", pushType, response.getBody());
-			} else {
-				log.error("{} UniPush消息推送失败 返回response:{}", pushType, response.getBody());
-			}
-		} catch (RestClientException e) {
-			log.warn("UniAPP 消息推送异常："+ e.getMessage());
-		}
-	}
-	/**
-	 * 根据用户名或用户ID获取clientIds
-	 */
-	private List<String> getClientIds(List<String> usernames, List<String> userIds) {
-		if (!CollectionUtils.isEmpty(usernames)) {
-			return extractClientIds(this.queryUsersByUsernames(String.join(",", usernames)));
-		} else if (!CollectionUtils.isEmpty(userIds)) {
-			return extractClientIds(this.queryUsersByIds(String.join(",", userIds)));
-		}
-		return Collections.emptyList();
-	}
-
-	/**
-	 * 从用户信息中提取clientIds
-	 */
-	private List<String> extractClientIds(List<JSONObject> users) {
-		return users.stream()
-				.map(user -> user.getString("clientId"))
-				.filter(clientId -> oConvertUtils.isNotEmpty(clientId) && !clientId.trim().isEmpty())
-				.collect(Collectors.toList());
-	}
-
-	/**
      * 根据orgCode找上级
      * 
      * @param orgCode
@@ -2336,4 +1469,18 @@ public class SysBaseApiImpl implements ISysBaseAPI {
     public String getDepartPathNameByOrgCode(String orgCode, String depId) {
         return sysDepartService.getDepartPathNameByOrgCode(orgCode, depId);
     }
+
+	@Override
+	public DynamicDataSourceModel getDynamicDbSourceByCode(String dbSourceCode) {
+		SysDataSource dbSource = dataSourceService.getOne(new LambdaQueryWrapper<SysDataSource>().eq(SysDataSource::getCode, dbSourceCode));
+		if (dbSource == null) {
+			throw new JeecgBootException("未找到当前租户可用的数据源配置");
+		}
+		if (StringUtils.isNotBlank(dbSource.getDbPassword())) {
+			String dbPassword = dbSource.getDbPassword();
+			String decodedStr = SecurityUtil.jiemi(dbPassword);
+			dbSource.setDbPassword(decodedStr);
+		}
+		return new DynamicDataSourceModel(dbSource);
+	}
 }

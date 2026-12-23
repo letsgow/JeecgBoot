@@ -1143,7 +1143,7 @@ UTF-16 范围是 Java/JavaScript 字符串下标，不是 UTF-8 字节数，也�
 
 ### 13.3 给前端：SSE 继续只带轻量标识【修改标识】
 
-`POST /airag/textbook/chat` 由 `SseEmitter` 返回；事件类型仍是 session、intent、tool、message、done、error。
+`POST /airag/textbook/chat` 通过 `SseEmitter` 返回 session、message、done、error。调试接口 `POST /airag/textbook/chat/complete` 额外返回 intent 和 tool。
 
 【建议】tool 事件的命中标识增加 importId、lessonRecordId、教材归属；新标识不用单个 dataHash 代替完整来源，也不携带整份 JSON 和全部正文：
 

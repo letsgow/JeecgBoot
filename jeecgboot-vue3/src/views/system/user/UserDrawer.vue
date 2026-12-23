@@ -16,9 +16,8 @@
   import { BasicForm, useForm } from '/@/components/Form/index';
   import { formSchema } from './user.data';
   import { BasicDrawer, useDrawerInner } from '/@/components/Drawer';
-  import { saveOrUpdateUser, getUserRoles, getUserDepartList, getAllRolesListNoByTenant, getAllRolesList } from './user.api';
+  import { saveOrUpdateUser, getUserRoles, getUserDepartList } from './user.api';
   import { useDrawerAdaptiveWidth } from '/@/hooks/jeecg/useAdaptiveWidth';
-  import { getTenantId } from "/@/utils/auth";
 
   // 声明Emits
   const emit = defineEmits(['success', 'register']);
@@ -26,9 +25,6 @@
   const isUpdate = ref(true);
   const rowId = ref('');
   const departOptions = ref([]);
-  let isFormDepartUser = false;
-  let isRoleDisabled = false;
-  let disabledDepartValue = '';
   //表单配置
   const [registerForm, { setProps, resetFields, setFieldsValue, validate, updateSchema }] = useForm({
     labelWidth: 90,
@@ -45,14 +41,6 @@
     isUpdate.value = !!data?.isUpdate;
     if (unref(isUpdate)) {
       rowId.value = data.record.id;
-      //租户信息定义成数组
-   /*   if (data.record.relTenantIds && !Array.isArray(data.record.relTenantIds)) {
-        data.record.relTenantIds = data.record.relTenantIds.split(',');
-      } else {
-        //【issues/I56C5I】用户管理中连续点两次编辑租户配置就丢失了
-        //data.record.relTenantIds = [];
-      }*/
-
       //查角色/赋值/try catch 处理，不然编辑有问题
       try {
         const userRoles = await getUserRoles({ userid: data.record.id });
@@ -78,12 +66,7 @@
     }
     //处理角色用户列表情况(和角色列表有关系)
     data.selectedroles && (await setFieldsValue({ selectedroles: data.selectedroles }));
-    // -update-begin--author:liaozhiyang---date:20240702---for：【TV360X-1737】部门用户编辑接口，增加参数updateFromPage:"deptUsers"
-    isFormDepartUser = data?.departDisabled === true || data?.roleDisabled === true;
-    isRoleDisabled = data?.roleDisabled === true;
-    disabledDepartValue = data?.departDisabled ? data.record?.selecteddeparts || '' : '';
-    // -update-end--author:liaozhiyang---date:20240702---for：【TV360X-1737】部门用户编辑接口，增加参数updateFromPage:"deptUsers"
-    //编辑时隐藏密码/角色列表隐藏角色信息/我的部门时隐藏所属部门
+    //编辑时隐藏密码/角色列表隐藏角色信息
     updateSchema([
       {
         field: 'password',
@@ -99,36 +82,10 @@
         componentProps: { options: departOptions },
       },
       {
-        field: 'selecteddeparts',
-        //update-begin---author:wangshuai ---date:20260811  for：[LHZP-1141]【系统管理】我的部门编辑用户所属部门和角色没显示出来------------
-        show: true,
-        componentProps: { disabled: !!data?.departDisabled },
-        //update-end---author:wangshuai ---date:20260811  for：[LHZP-1141]【系统管理】我的部门编辑用户所属部门和角色没显示出来------------
-      },
-      {
         field: 'selectedroles',
-        //update-begin---author:wangshuai ---date:20260811  for：[LHZP-1141]【系统管理】我的部门编辑用户所属部门和角色没显示出来------------
         show: !data.isRole,
-        //判断是否为多租户模式
-        componentProps:{
-          api: data.tenantSaas?getAllRolesList:getAllRolesListNoByTenant,
-          disabled: !!data?.roleDisabled,
-          immediate: !!data?.roleDisabled,
-        //update-end---author:wangshuai ---date:20260811  for：[LHZP-1141]【系统管理】我的部门编辑用户所属部门和角色没显示出来------------
-        }
-      },
-      // 代码逻辑说明: 【issues/4935】租户用户编辑界面中租户下拉框未过滤，显示当前系统所有的租户------------
-      {
-        field: 'relTenantIds',
-        componentProps:{
-          disabled: !!data.tenantSaas,
-        },
       },
     ]);
-    // 代码逻辑说明: 【issues/4935】租户用户编辑界面中租户下拉框未过滤，显示当前系统所有的租户------------
-    if(!unref(isUpdate) && data.tenantSaas){
-      await setFieldsValue({ relTenantIds: getTenantId().toString() })
-    }
     // 无论新增还是编辑，都可以设置表单值
     if (typeof data.record === 'object') {
       setFieldsValue({
@@ -151,13 +108,6 @@
         }
       ]);
     }
-    //部门管理，新增用户，在岗位下添加人员的时候默认当前岗位为主岗位
-    updateSchema([
-      {
-        field: 'mainDepPostId',
-        defaultValue: data?.mainDepPostId || '',
-      }
-    ])
   });
   //获取标题
   const getTitle = computed(() => {
@@ -174,24 +124,15 @@
   async function handleSubmit() {
     try {
       let values = await validate();
-      if (disabledDepartValue) {
-        values.selecteddeparts = disabledDepartValue;
-      }
-      if (!isFormDepartUser && (!values.selecteddeparts || values.selecteddeparts.length === 0)) {
+      if (!values.selecteddeparts || values.selecteddeparts.length === 0) {
         values.mainDepPostId = '';
         values.otherDepPostId = '';
       }
       setDrawerProps({ confirmLoading: true });
       values.userIdentity === 1 && (values.departIds = '');
       let isUpdateVal = unref(isUpdate);
-      // -update-begin--author:liaozhiyang---date:20240702---for：【TV360X-1737】部门用户编辑接口，增加参数updateFromPage:"deptUsers"
-      let params = values;
-      if (isRoleDisabled) {
-        params = { ...params, updateFromPage: 'deptUsers' };
-      }
-      // -update-end--author:liaozhiyang---date:20240702---for：【TV360X-1737】部门用户编辑接口，增加参数updateFromPage:"deptUsers"
       //提交表单
-      await saveOrUpdateUser(params, isUpdateVal);
+      await saveOrUpdateUser(values, isUpdateVal);
       //关闭弹窗
       closeDrawer();
       //刷新列表

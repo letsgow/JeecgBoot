@@ -280,15 +280,4 @@ public interface SysUserMapper extends BaseMapper<SysUser> {
 	 * @return
 	 */
 	SysDepart getMainDepartByUsername(@Param("username") String username);
-
-
-	/**
-	 * 根据用户组id获取用户分页列表
-	 * @param page
-	 * @param groupId
-	 * @param username
-	 * @param realname
-	 * @return
-	 */
-    IPage<SysUser> getUserByUgroupId(Page page, @Param("groupId") String groupId, @Param("username") String username, @Param("realname") String realname, @Param("status") Integer status);
 }

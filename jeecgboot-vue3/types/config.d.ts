@@ -54,10 +54,6 @@ export interface HeaderSetting {
   showFullScreen: boolean;
   // 是否显示锁屏按钮
   useLockPage: boolean;
-  // 是否显示文档连接
-  showDoc: boolean;
-  // 是否显示消息图标
-  showNotice: boolean;
   // 是否显示搜索按钮
   showSearch: boolean;
 }
@@ -130,8 +126,6 @@ export interface ProjectConfig {
   showBreadCrumb: boolean;
   // Show breadcrumb icon
   showBreadCrumbIcon: boolean;
-  // Use error-handler-plugin
-  useErrorHandle: boolean;
   // Whether to open back to top
   useOpenBackTop: boolean;
   // Is it possible to embed iframe pages
@@ -152,7 +146,6 @@ export interface GlobConfig {
   // Upload url (作废)
   uploadUrl?: string;
   openSso?: string;
-  openQianKun?: string;
   casBaseUrl?: string;
   // onlineview url
   viewUrl?: string;
@@ -162,30 +155,18 @@ export interface GlobConfig {
   shortName: string;
   // 短标题
   shortTitle: string;
-  // 使用新任务弹窗
-  useNewTaskModal: boolean;
-  // 当前是否运行在 electron 平台
-  isElectronPlatform: boolean;
-
-  // 【JEECG作为乾坤子应用】是否以乾坤子应用模式启动
-  isQiankunMicro: boolean;
-  // 【JEECG作为乾坤子应用】乾坤子应用入口
-  qiankunMicroAppEntry?: string;
 }
 export interface GlobEnvConfig {
   // Site title
   VITE_GLOB_APP_TITLE: string;
   // Service interface url
   VITE_GLOB_API_URL: string;
-  VITE_USE_MOCK: string;
   // Service interface url prefix
   VITE_GLOB_API_URL_PREFIX?: string;
   // Project abbreviation
   VITE_GLOB_APP_SHORT_NAME: string;
   //是否开启单点登录
   VITE_GLOB_APP_OPEN_SSO: string;
-  //是否开启微应用模式
-  VITE_GLOB_APP_OPEN_QIANKUN: string;
   //单点服务端地址
   VITE_GLOB_APP_CAS_BASE_URL: string;
   VITE_GLOB_DOMAIN_URL: string;
@@ -195,13 +176,4 @@ export interface GlobEnvConfig {
   VITE_GLOB_ONLINE_VIEW_URL?: string;
   // 全局隐藏哪些布局，多个用逗号隔开
   VITE_GLOB_HIDE_LAYOUT_TYPES?: string;
-
-  // 【JEECG作为乾坤子应用】填写后将作为乾坤子应用启动，主应用注册时AppName需保持一致
-  VITE_GLOB_QIANKUN_MICRO_APP_NAME?: string;
-  // 【JEECG作为乾坤子应用】作为乾坤子应用启动时必填，需与qiankun主应用注册子应用时填写的 entry 保持一致
-  VITE_GLOB_QIANKUN_MICRO_APP_ENTRY?: string;
-  //在线文档编辑版本。可选属性：wps, onlyoffice
-  VITE_GLOB_ONLINE_DOCUMENT_VERSION?: string;
-  // 当前运行在什么平台
-  VITE_GLOB_RUN_PLATFORM?: 'web' | 'electron';
 }

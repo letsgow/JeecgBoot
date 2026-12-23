@@ -158,22 +158,6 @@ export const useMultipleTabStore = defineStore('app-multiple-tab', {
       const redo = useRedo(router);
       await redo();
     },
-    /**
-     * 修改设计模式
-     * changeDesign
-     */
-    async changeDesign(router: Router) {
-      const { currentRoute } = router;
-      const route = unref(currentRoute);
-      const name = route.name;
-
-      const findTab = this.getCachedTabList.find((item) => item === name);
-      if (findTab) {
-        this.cacheTabList.delete(findTab);
-      }
-      const redo = useRedo(router, { isDesign: true });
-      await redo();
-    },
     clearCacheTabs(): void {
       this.cacheTabList = new Set();
     },

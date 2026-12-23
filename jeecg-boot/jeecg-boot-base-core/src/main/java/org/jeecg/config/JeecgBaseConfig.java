@@ -62,22 +62,6 @@ public class JeecgBaseConfig {
      * 文件预览
      */
     private String fileViewDomain;
-     /**
-     * ES配置
-     */
-    private Elasticsearch elasticsearch;
-
-    /**
-     * 微信支付
-     * @return
-     */
-    private WeiXinPay weiXinPay;
-
-    /**
-     * 百度开放API配置
-     */
-    private BaiduApi baiduApi;
-
     /**
      * minio配置
      */
@@ -112,14 +96,6 @@ public class JeecgBaseConfig {
 
     public void setCustomResourcePrefixPath(String customResourcePrefixPath) {
         this.customResourcePrefixPath = customResourcePrefixPath;
-    }
-
-    public Elasticsearch getElasticsearch() {
-        return elasticsearch;
-    }
-
-    public void setElasticsearch(Elasticsearch elasticsearch) {
-        this.elasticsearch = elasticsearch;
     }
 
     public Firewall getFirewall() {
@@ -184,22 +160,6 @@ public class JeecgBaseConfig {
 
     public void setUploadType(String uploadType) {
         this.uploadType = uploadType;
-    }
-
-    public WeiXinPay getWeiXinPay() {
-        return weiXinPay;
-    }
-
-    public void setWeiXinPay(WeiXinPay weiXinPay) {
-        this.weiXinPay = weiXinPay;
-    }
-
-    public BaiduApi getBaiduApi() {
-        return baiduApi;
-    }
-
-    public void setBaiduApi(BaiduApi baiduApi) {
-        this.baiduApi = baiduApi;
     }
 
 }

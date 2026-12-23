@@ -8,39 +8,21 @@ import 'virtual:svg-icons-register';
 import App from './App.vue';
 import { createApp } from 'vue';
 import { initAppConfigStore } from '/@/logics/initAppConfig';
-import { setupErrorHandle } from '/@/logics/error-handle';
 import { router, createRouter, setupRouter } from '/@/router';
 import { setupRouterGuard } from '/@/router/guard';
 import { setupStore } from '/@/store';
 import { setupGlobDirectives } from '/@/directives';
 import { setupI18n } from '/@/locales/setupI18n';
-import { setupElectron } from "@/electron";
 import { registerGlobComp } from '/@/components/registerGlobComp';
 import { registerThirdComp } from '/@/settings/registerThirdComp';
 import { registerSuper } from '/@/views/super/registerSuper';
 import { useSso } from '/@/hooks/web/useSso';
-import { checkIsQiankunMicro } from "/@/qiankun/micro";
-import { autoUseQiankunMicro } from "/@/qiankun/micro/qiankunMicro";
 import { useAppStoreWithOut } from "@/store/modules/app";
 
-// 注册online模块lib
 import { registerPackages } from '/@/utils/monorepo/registerPackages';
 
 // 程序入口
-async function main() {
-  if (checkIsQiankunMicro()) {
-    // 【JEECG作为乾坤子应用】以乾坤子应用模式启动
-    // await autoUseQiankunMicro(bootstrap)
-    await autoUseQiankunMicro(bootstrap)
-  } else {
-    // 获取参数
-    const props = getMainAppProps();
-    // 普通启动
-    await bootstrap(props)
-  }
-}
-
-main();
+bootstrap(getMainAppProps());
 
 async function bootstrap(props?: MainAppProps) {
   // 创建应用实例
@@ -63,7 +45,7 @@ async function bootstrap(props?: MainAppProps) {
   // 初始化内部系统配置
   initAppConfigStore();
 
-  // 注册外部模块路由(注册online模块lib)
+  // 注册 AI 工作流模块
   registerPackages(app);
 
   // 注册全局组件
@@ -84,33 +66,18 @@ async function bootstrap(props?: MainAppProps) {
   // 注册全局指令
   setupGlobDirectives(app);
 
-  // 配置全局错误处理
-  setupErrorHandle(app);
-
   // 注册第三方组件
   await registerThirdComp(app);
-
-  // 配置electron
-  setupElectron(app)
 
   // 当路由准备好时再执行挂载( https://next.router.vuejs.org/api/#isready)
   await router.isReady();
 
   // 挂载应用
-  app.mount(getMountContainer(props), true);
+  app.mount('#app', true);
 
   console.log(" vue3 app 加载完成！")
 
   return app
-}
-
-// 获取应用挂载容器
-function getMountContainer(props?: MainAppProps) {
-  const id = '#app';
-  if (!props?.container?.querySelector) {
-    return id;
-  }
-  return props.container.querySelector(id) ?? id;
 }
 
 // 获取主应用参数

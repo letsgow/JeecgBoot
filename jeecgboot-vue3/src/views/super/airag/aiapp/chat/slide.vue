@@ -74,9 +74,7 @@
     </div>
     <div class="left-footer" v-if="source!='chatJs'">
       AI客服由
-      <a style="color: #4183c4;margin-left: 2px;margin-right: 2px" href="https://www.qiaoqiaoyun.com/aiCustomerService" target="_blank">
-        JEECG AI
-      </a>
+      <a style="color: #4183c4;margin-left: 2px;margin-right: 2px" href="https://www.qiaoqiaoyun.com/aiCustomerService" target="_blank"> 泛美智能应用平台 </a>
       提供
     </div>
   </div>

@@ -37,8 +37,6 @@
   import { URL_HASH_TAB } from '/@/utils';
   import { getMenus } from '/@/router/menus';
 
-  const MIX_EXTERNAL_WHITELIST = ['/myapps/index'];
-
   export default defineComponent({
     name: 'BasicMenu',
     components: {
@@ -268,16 +266,6 @@
           // 外部打开emit出去的key不能是url，否则左侧菜单出不来
           nextKey = key;
         }
-        // =====================================================================
-        // TODO: 临时代码 - 需要删除！！！
-        // 这是针对敲敲云首页菜单的特殊处理，后续需要重构或删除
-        // =====================================================================
-        // 是外部打开且是白名单内的菜单，则直接打开
-        if (subMenuItem?.internalOrExternal == true && MIX_EXTERNAL_WHITELIST.includes(path)) {
-          window.open(location.origin + path);
-          return true;
-        }
-        // =====================================================================
         emit('menuClick', nextKey, { title: subMenuItem.title });
         return true;
       }

@@ -1,10 +1,14 @@
 import { FormSchema } from '@/components/Form';
 import { BasicColumn } from '@/components/Table';
 
-/** 创建、编辑与列表筛选共用的知识库类型。 */
+/**
+ * AI 知识库页面可选的类型。
+ *
+ * 教材知识库（textbook）已拆分到「教材资源管理 → 教材知识库」独立页面，
+ * 这里不再提供创建入口，避免两处维护同一类数据。
+ */
 export const knowledgeTypeOptions = [
   { label: '知识库', value: 'knowledge' },
-  { label: '教材知识库', value: 'textbook' },
   { label: '记忆库', value: 'memory' },
 ];
 
@@ -74,7 +78,6 @@ export const formSchema: FormSchema[] = [
       type: 'radioButton',
     },
     defaultValue: 'knowledge',
-    helpMessage: '教材知识库用于分类管理；使用教材问答前仍需完成教材导入。',
   },
   {
     label: '分段策略',

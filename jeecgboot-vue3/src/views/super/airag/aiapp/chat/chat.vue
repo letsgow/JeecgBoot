@@ -17,9 +17,7 @@
         <div class="header-actions">
           <div v-if="showAdvertising" class="header-advertisint">
             AI客服由
-            <a style="color: #4183c4;margin-left: 2px;margin-right: 2px" href="https://jeecg.com/aigcIndex" target="_blank">
-              JEECG AI
-            </a>
+            <a style="color: #4183c4;margin-left: 2px;margin-right: 2px" href="https://jeecg.com/aigcIndex" target="_blank"> 泛美智能应用平台 </a>
             提供
           </div>
         </div>

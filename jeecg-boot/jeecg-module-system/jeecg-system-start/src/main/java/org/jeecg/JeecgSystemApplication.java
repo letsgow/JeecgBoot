@@ -13,8 +13,6 @@ import org.springframework.core.env.Environment;
 
 import java.net.InetAddress;
 import java.net.UnknownHostException;
-import java.util.HashMap;
-import java.util.Map;
 
 /**
 * 单体启动类（采用此类启动为单体模式）
@@ -32,11 +30,6 @@ public class JeecgSystemApplication extends SpringBootServletInitializer {
 
     public static void main(String[] args) throws UnknownHostException {
         SpringApplication app = new SpringApplication(JeecgSystemApplication.class);
-        Map<String, Object> defaultProperties = new HashMap<>();
-        defaultProperties.put("management.health.elasticsearch.enabled", false);
-        app.setDefaultProperties(defaultProperties);
-        log.info("[JEECG] Elasticsearch Health Check Enabled: false" );
-        
         ConfigurableApplicationContext application = app.run(args);
         Environment env = application.getEnvironment();
         String ip = InetAddress.getLocalHost().getHostAddress();

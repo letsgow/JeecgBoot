@@ -44,9 +44,16 @@ public class TextbookChatController {
      * SseEmitter 本身会正确设置响应类型，与现有对话接口保持一致即可。</p>
      */
     @IgnoreAuth
-    @PostMapping(value = "/chat")
+    @PostMapping("/chat/complete")
     public SseEmitter chat(@RequestBody TextbookAskParams params) {
         return textbookChatService.ask(params);
+    }
+
+    /** 网页接入：与 /chat/complete 共用问答流程，仅省略 intent 和 tool 事件。 */
+    @IgnoreAuth
+    @PostMapping("/chat")
+    public SseEmitter simpleChat(@RequestBody TextbookAskParams params) {
+        return textbookChatService.ask(params, false);
     }
 
     /**
