@@ -26,6 +26,11 @@
       <div class="edit-left">
         <h2 class="panel-title"><Icon icon="ant-design:control-outlined" />Agent 配置</h2>
         <a-form class="antd-modal-form" :model="formState" :rules="validatorRules">
+          <a-form-item :labelCol="labelCol" :wrapperCol="wrapperCol" v-bind="validateInfos.textbookId">
+            <template #label><div class="item-title">教材 ID</div></template>
+            <a-input v-model:value="formState.textbookId" inputmode="numeric" aria-label="教材 ID" placeholder="填写教材系统中的教材 ID，留空不绑定" />
+            <div class="item-tip">保存后用于记录新一轮对话的教材归属，不改变知识库。</div>
+          </a-form-item>
           <a-form-item :labelCol="labelCol" :wrapperCol="wrapperCol" v-bind="validateInfos.modelId">
             <template #label>
               <div class="item-title">回答模型</div>
@@ -126,11 +131,13 @@
         icon: '',
         type: TEXTBOOK_APP_TYPE,
         modelId: '',
+        textbookId: '',
         prompt: '',
         knowledgeIds: '',
       });
 
       const validatorRules = ref<any>({
+        textbookId: [{ pattern: /^[1-9]\d{0,18}$/, message: '请输入不超过 19 位的正整数' }],
         modelId: [{ required: true, message: '请选择AI模型!' }],
       });
 
@@ -165,6 +172,14 @@
         if (res?.success && res.result) {
           resetFields();
           Object.assign(formState, res.result);
+          try {
+            const metadata = JSON.parse(formState.metadata || '{}') ?? {};
+            if (typeof metadata !== 'object' || Array.isArray(metadata)) throw new Error();
+            formState.textbookId = String(metadata.textbookId ?? '');
+          } catch {
+            createMessage.error('Agent 元数据格式异常，请先修复后再保存');
+            return;
+          }
           // 教材 agent 的类型固定，避免历史数据里 type 为空导致保存后丢失分类
           formState.type = TEXTBOOK_APP_TYPE;
           if (res.result.knowledgeIds) {
@@ -187,7 +202,12 @@
           saving.value = true;
           formState.knowledgeIds = knowledgeIds.value;
           formState.type = TEXTBOOK_APP_TYPE;
-          await saveApp(formState);
+          const metadata = JSON.parse(formState.metadata || '{}') ?? {};
+          if (typeof metadata !== 'object' || Array.isArray(metadata)) return;
+          const { textbookId, ...app } = formState;
+          if (textbookId) metadata.textbookId = textbookId;
+          else delete metadata.textbookId;
+          await saveApp({ ...app, metadata: JSON.stringify(metadata) });
           createMessage.success('保存成功');
         } catch (e) {
           // 校验失败由表单自身展示错误

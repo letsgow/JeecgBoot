@@ -1,5 +1,7 @@
 package org.jeecg.modules.airag.textbook;
 
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import lombok.extern.slf4j.Slf4j;
 import org.jeecg.common.api.vo.Result;
 import org.jeecg.config.shiro.IgnoreAuth;
@@ -19,7 +21,7 @@ import java.util.Map;
  * 教材问答调试接口。
  *
  * <p>独立于现有 AI 应用对话接口，读写教材专用会话表，供直接调试整条链路。
- * 当前为开发调试用途，使用 {@code @IgnoreAuth} 免登录；上线前必须补鉴权。</p>
+ * 网页问答独立校验 Portal 登录态；调试入口仍需限制在内网。</p>
  */
 @Slf4j
 @RestController
@@ -28,6 +30,12 @@ public class TextbookChatController {
 
     @Autowired
     private TextbookChatService textbookChatService;
+
+    @Autowired
+    private PortalLoginVerifier portalLoginVerifier;
+
+    @Autowired
+    private TextbookAgentResolver agentResolver;
 
     @Autowired
     private Environment environment;
@@ -49,11 +57,33 @@ public class TextbookChatController {
         return textbookChatService.ask(params);
     }
 
-    /** 网页接入：与 /chat/complete 共用问答流程，仅省略 intent 和 tool 事件。 */
+    /** 仅跳过 Jeecg 登录；校验 Portal 身份后才允许创建或恢复会话。 */
     @IgnoreAuth
     @PostMapping("/chat")
-    public SseEmitter simpleChat(@RequestBody TextbookAskParams params) {
-        return textbookChatService.ask(params, false);
+    public SseEmitter simpleChat(@RequestBody TextbookAskParams params, HttpServletRequest request,
+                                 HttpServletResponse response) {
+        if (!portalLoginVerifier.configured()) {
+            response.setStatus(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
+            return null;
+        }
+        var verified = portalLoginVerifier.verify(request);
+        if (verified.isEmpty()) {
+            response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+            return null;
+        }
+        var study = verified.get();
+        if (!study.allowed()) {
+            response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+            return null;
+        }
+        var resolved = agentResolver.resolveStudy(params.getAppId(), study.textbookId(), params.getKnowledgeId());
+        if (resolved.isEmpty()) {
+            response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+            return null;
+        }
+        params.setUserId(study.accountId());
+        params.setKnowledgeId(resolved.get().knowledgeId());
+        return textbookChatService.askAuthenticated(params, resolved.get().agent());
     }
 
     /**

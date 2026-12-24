@@ -7,6 +7,9 @@ import dev.langchain4j.exception.ToolExecutionException;
 import dev.langchain4j.mcp.McpToolProvider;
 import dev.langchain4j.rag.query.router.QueryRouter;
 import dev.langchain4j.service.TokenStream;
+import dev.langchain4j.model.output.TokenUsage;
+import org.jeecg.ai.factory.AiModelFactory;
+import java.util.function.Consumer;
 import dev.langchain4j.service.tool.ToolExecutor;
 import lombok.extern.slf4j.Slf4j;
 import org.jeecg.ai.handler.LLMHandler;
@@ -126,7 +129,14 @@ public class AIChatHandler implements IAIChatHandler {
         //update-end---author:scott ---date:20260429  for：[issues/9585]DeepSeek大模型切换为新发布deepseek-v4-flash，流程中调用出现异常------------
         String resp = null;
         try {
-            resp = llmHandler.completions(messages, params);
+            if (params instanceof SingleCallParams single) {
+                // 仅无工具的单次分类使用：starter 的 completions 只返回文本，会丢弃 usage。
+                var response = AiModelFactory.createChatModel(single.toModelOptions()).chat(messages);
+                single.onUsage.accept(response.tokenUsage());
+                resp = response.aiMessage().text();
+            } else {
+                resp = llmHandler.completions(messages, params);
+            }
         } catch (ToolExecutionException e) {
             // 工具调用执行失败：先用 matchErrorMsg 翻译 cause，再拼装友好提示
             String causeMsg = e.getCause() != null ? e.getCause().getMessage() : e.getMessage();
@@ -142,6 +152,14 @@ public class AIChatHandler implements IAIChatHandler {
             resp = thinkSplit[thinkSplit.length - 1];
         }
         return resp;
+    }
+
+    public static final class SingleCallParams extends AIChatParams {
+        private final Consumer<TokenUsage> onUsage;
+
+        public SingleCallParams(Consumer<TokenUsage> onUsage) {
+            this.onUsage = onUsage;
+        }
     }
 
     /**

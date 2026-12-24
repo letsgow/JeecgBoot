@@ -6,6 +6,9 @@ import com.alibaba.fastjson.JSONValidator;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.SystemMessage;
 import dev.langchain4j.data.message.UserMessage;
+import dev.langchain4j.model.output.TokenUsage;
+import java.util.function.Consumer;
+import org.jeecg.modules.airag.llm.handler.AIChatHandler.SingleCallParams;
 import lombok.extern.slf4j.Slf4j;
 import org.jeecg.modules.airag.common.handler.AIChatParams;
 import org.jeecg.modules.airag.common.handler.IAIChatHandler;
@@ -109,6 +112,10 @@ public class TextbookSemanticIntentClassifier {
      *         失败时 category 与 contextDependent 均为 null、status 为 failed，reason 为简短说明
      */
     public Map<String, Object> classify(String modelId, String question) {
+        return classify(modelId, question, null);
+    }
+
+    Map<String, Object> classify(String modelId, String question, Consumer<TokenUsage> onUsage) {
         if (question == null || question.isBlank()) {
             return failure("问题为空，无法分类");
         }
@@ -116,7 +123,7 @@ public class TextbookSemanticIntentClassifier {
             return failure("未提供模型，无法分类");
         }
         try {
-            String rawResponse = aiChatHandler.completions(modelId, buildMessages(question), buildChatParams());
+            String rawResponse = aiChatHandler.completions(modelId, buildMessages(question), buildChatParams(onUsage));
             return readClassification(rawResponse);
         } catch (RuntimeException error) {
             if (isThreadInterruption(error)) {
@@ -140,8 +147,8 @@ public class TextbookSemanticIntentClassifier {
     }
 
     /** 判定任务固定采样与超时，不设置工具与知识库，保证单次、轻量的模型调用。 */
-    private AIChatParams buildChatParams() {
-        AIChatParams chatParams = new AIChatParams();
+    private AIChatParams buildChatParams(Consumer<TokenUsage> onUsage) {
+        AIChatParams chatParams = onUsage == null ? new AIChatParams() : new SingleCallParams(onUsage);
         chatParams.setTemperature(TEMPERATURE);
         chatParams.setMaxTokens(MAX_TOKENS);
         chatParams.setTimeout(TIMEOUT_MILLIS);

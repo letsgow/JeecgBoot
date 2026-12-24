@@ -194,6 +194,17 @@ public class TextbookSessionService {
      */
     public StartedTurn begin(String sessionId, String userId, String appId, String knowledgeId,
                              String requestId, String question) {
+        return begin(sessionId, userId, appId, knowledgeId, requestId, question, false);
+    }
+
+    public StartedTurn beginAuthenticated(TextbookAskParams params) {
+        if (isBlank(params.getUserId())) throw notFound();
+        return begin(params.getSessionId(), params.getUserId(), params.getAppId(), params.getKnowledgeId(),
+                params.getRequestId(), params.getQuestion(), true);
+    }
+
+    private StartedTurn begin(String sessionId, String userId, String appId, String knowledgeId,
+                              String requestId, String question, boolean strictOwner) {
         boolean createSession = isBlank(sessionId);
         String resolvedSessionId = createSession ? IdWorker.getIdStr() : requireBusinessId(sessionId, "sessionId");
         String ownerId = normalizeUserId(userId);
@@ -204,7 +215,7 @@ public class TextbookSessionService {
             throw badRequest("问题不能为空");
         }
         return transactionTemplate.execute(status -> beginInTransaction(resolvedSessionId, ownerId,
-                resolvedAppId, resolvedKnowledgeId, resolvedRequestId, question, createSession));
+                resolvedAppId, resolvedKnowledgeId, resolvedRequestId, question, createSession, strictOwner));
     }
 
     /**
@@ -341,11 +352,13 @@ public class TextbookSessionService {
     }
 
     private StartedTurn beginInTransaction(String sessionId, String ownerId, String appId, String knowledgeId,
-                                           String requestId, String question, boolean createSession) {
+                                           String requestId, String question, boolean createSession, boolean strictOwner) {
         AiragTextbookSession session = createSession
                 ? createSessionInTransaction(sessionId, ownerId, appId, knowledgeId)
                 : sessionMapper.selectForUpdate(sessionId);
-        if (session == null || isDeleted(session) || !ownerMatches(ownerId, session.getUserId())) {
+        // 在锁内核验，必须早于超时收尾和幂等重放；网页端不能接管无归属的调试会话。
+        if (session == null || isDeleted(session) || (strictOwner
+                ? !ownerId.equals(session.getUserId()) : !ownerMatches(ownerId, session.getUserId()))) {
             throw notFound();
         }
         requireSameScope(session, appId, knowledgeId);
