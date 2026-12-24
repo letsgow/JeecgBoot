@@ -139,7 +139,8 @@ public final class TextbookImportService implements AutoCloseable {
         if (cached != null) {
             return cached;
         }
-        String productName = connection().getMetaData().getDatabaseProductName();
+        java.sql.DatabaseMetaData meta = connection().getMetaData();
+        String productName = meta == null ? null : meta.getDatabaseProductName();
         boolean detected = productName != null && productName.toLowerCase(Locale.ROOT).contains("postgre");
         postgresDialect = detected;
         return detected;
@@ -209,6 +210,17 @@ public final class TextbookImportService implements AutoCloseable {
             assignments.add(column + "=VALUES(" + column + ")");
         }
         return " ON DUPLICATE KEY UPDATE " + assignments;
+    }
+
+    /**
+     * NULL 安全的「不相等」比较表达式。
+     *
+     * <p>MySQL 用 {@code NOT (a <=> b)}，PostgreSQL 用标准 SQL {@code a IS DISTINCT FROM b}。</p>
+     */
+    private String isDistinctFrom(String left, String right) throws SQLException {
+        return isPostgres()
+                ? left + " IS DISTINCT FROM " + right
+                : "NOT (" + left + " <=> " + right + ")";
     }
 
     private AiragModel loadModel(String embedId) throws SQLException {
@@ -541,9 +553,10 @@ public final class TextbookImportService implements AutoCloseable {
                 + " LEFT JOIN airag_textbook_section s ON s.import_id=g.import_id AND s.id=g.section_id"
                 + " LEFT JOIN airag_textbook_lesson l ON l.import_id=s.import_id AND l.id=s.lesson_record_id"
                 + " WHERE g.import_id=? AND g.status='matched' AND (s.id IS NULL OR l.id IS NULL"
-                + " OR (l.blocks_json IS NULL AND NOT (g.source_ref <=> s.source_ref))"
-                + " OR NOT (g.textbook_id <=> l.textbook_id)"
-                + " OR NOT (g.unit_id <=> l.unit_id) OR NOT (g.lesson_id <=> l.lesson_id))", runId);
+                + " OR (l.blocks_json IS NULL AND " + isDistinctFrom("g.source_ref", "s.source_ref") + ")"
+                + " OR " + isDistinctFrom("g.textbook_id", "l.textbook_id")
+                + " OR " + isDistinctFrom("g.unit_id", "l.unit_id")
+                + " OR " + isDistinctFrom("g.lesson_id", "l.lesson_id") + ")", runId);
         if (invalidLinks != 0) throw new IllegalStateException("图谱正文映射未保留正确业务 ID 或锚点");
         if (snapshot != null) {
             Map<String, Set<String>> blockRefs;

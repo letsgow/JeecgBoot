@@ -768,7 +768,7 @@ public class EmbeddingHandler implements IEmbeddingHandler {
         AiModelOptions.AiModelOptionsBuilder modelOpBuilder = AiModelOptions.builder()
                 .provider(model.getProvider())
                 .modelName(model.getModelName())
-                .baseUrl(model.getBaseUrl());
+                .baseUrl(normalizeBaseUrl(model.getProvider(), model.getBaseUrl()));
         if (oConvertUtils.isObjectNotEmpty(model.getCredential())) {
             JSONObject modelCredential = JSONObject.parseObject(model.getCredential());
             modelOpBuilder.apiKey(oConvertUtils.getString(modelCredential.getString("apiKey"), null));
@@ -780,6 +780,27 @@ public class EmbeddingHandler implements IEmbeddingHandler {
         modelOpBuilder.topNumber(5);
         modelOpBuilder.similarity(0.75);
         return modelOpBuilder.build();
+    }
+
+    /**
+     * 规范化模型请求地址。
+     *
+     * <p>DashScope Java SDK 会在 baseUrl 后自动拼接 {@code /services/...}，
+     * 历史配置中若末尾已包含 {@code /services} 或 {@code /services/}，会拼出双层
+     * {@code /services/services/...} 并被阿里云返回 400 url error。此处仅在传给 SDK 前
+     * 裁掉多余后缀，不修改数据库中原值，避免影响已有教材索引的 {@code modelKey}。</p>
+     */
+    public static String normalizeBaseUrl(String provider, String baseUrl) {
+        if (baseUrl == null || baseUrl.isBlank()) {
+            return baseUrl;
+        }
+        if (provider != null && "QWEN".equalsIgnoreCase(provider.trim())) {
+            String trimmed = baseUrl.trim();
+            if (trimmed.matches("(?i).+/services/?")) {
+                return trimmed.replaceFirst("(?i)/services/?$", "");
+            }
+        }
+        return baseUrl;
     }
 
     /**

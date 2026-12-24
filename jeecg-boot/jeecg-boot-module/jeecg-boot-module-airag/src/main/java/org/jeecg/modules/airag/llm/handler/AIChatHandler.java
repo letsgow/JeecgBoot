@@ -304,7 +304,7 @@ public class AIChatHandler implements IAIChatHandler {
 
 		params.setProvider(LLMConsts.normalizeLlmProvider(airagModel.getProvider()));
         params.setModelName(airagModel.getModelName());
-        params.setBaseUrl(airagModel.getBaseUrl());
+        params.setBaseUrl(EmbeddingHandler.normalizeBaseUrl(airagModel.getProvider(), airagModel.getBaseUrl()));
         if (oConvertUtils.isObjectNotEmpty(airagModel.getCredential())) {
             JSONObject modelCredential = JSONObject.parseObject(airagModel.getCredential());
             params.setApiKey(oConvertUtils.getString(modelCredential.getString("apiKey"), null));

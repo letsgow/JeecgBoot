@@ -39,8 +39,9 @@ public interface AiragTextbookSessionMapper extends BaseMapper<AiragTextbookSess
      * <p>{@code userId} 为空或空串时不按用户过滤（当前校验由接入层后续统一补上，
      * 这里保持「没传就不限制」的临时口径）；{@code appId} 为空时不按应用过滤。</p>
      */
-    String PAGE_BY_USER_CONDITION = "(#{userId} IS NULL OR #{userId} = '' OR user_id = #{userId}) "
-            + "AND del_flag = 0 AND (#{appId} IS NULL OR app_id = #{appId})";
+    String PAGE_BY_USER_CONDITION = "del_flag = 0 "
+            + "<if test=\"userId != null and userId != ''\">AND user_id = #{userId} </if>"
+            + "<if test=\"appId != null and appId != ''\">AND app_id = #{appId} </if>";
 
     /**
      * 锁定会话行读取，用于开启轮次、结束轮次、删除这些需要「先看后改」的短事务。
@@ -96,12 +97,12 @@ public interface AiragTextbookSessionMapper extends BaseMapper<AiragTextbookSess
     int markDeleted(@Param("sessionId") String sessionId);
 
     /** 用户维度分页查询会话，按最近活跃时间倒序。 */
-    @Select("SELECT " + COLUMNS + " FROM " + TABLE + " WHERE " + PAGE_BY_USER_CONDITION
-            + " ORDER BY last_active_time DESC, id DESC LIMIT #{limit} OFFSET #{offset}")
+    @Select("<script>SELECT " + COLUMNS + " FROM " + TABLE + " WHERE " + PAGE_BY_USER_CONDITION
+            + "ORDER BY last_active_time DESC, id DESC LIMIT #{limit} OFFSET #{offset}</script>")
     List<AiragTextbookSession> selectPageByUser(@Param("userId") String userId, @Param("appId") String appId,
                                                 @Param("limit") int limit, @Param("offset") int offset);
 
     /** 用户维度会话总数，与 {@link #selectPageByUser} 条件保持一致。 */
-    @Select("SELECT COUNT(*) FROM " + TABLE + " WHERE " + PAGE_BY_USER_CONDITION)
+    @Select("<script>SELECT COUNT(*) FROM " + TABLE + " WHERE " + PAGE_BY_USER_CONDITION + "</script>")
     long countByUser(@Param("userId") String userId, @Param("appId") String appId);
 }
