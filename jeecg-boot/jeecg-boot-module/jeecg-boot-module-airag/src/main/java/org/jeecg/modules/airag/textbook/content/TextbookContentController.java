@@ -37,6 +37,9 @@ public class TextbookContentController {
     @Autowired
     private TextbookPgClient pg;
 
+    @Autowired
+    private TextbookModuleService moduleService;
+
     @IgnoreAuth
     @GetMapping("/health")
     public Result<Map<String, Object>> health() {
@@ -69,22 +72,33 @@ public class TextbookContentController {
                 }
 
                 List<Map<String, Object>> books = new ArrayList<>();
+                List<String> allBookIds = new ArrayList<>();
+                Map<String, TextbookModuleService.BookRow> rowById = new LinkedHashMap<>();
                 try (PreparedStatement ps = conn.prepareStatement(
-                        "SELECT book_id, title, subtitle, description, cover, author, category, enabled, updated_at "
+                        "SELECT book_id, title, subtitle, description, cover, author, category, "
+                                + "meta_json::text, podcasts_json::text, enabled, updated_at "
                                 + "FROM public.textbook_books ORDER BY book_id");
                      ResultSet rs = ps.executeQuery()) {
                     while (rs.next()) {
                         String bookId = rs.getString("book_id");
+                        allBookIds.add(bookId);
+                        Map<String, Object> meta = TextbookModuleService.parseJsonMap(rs.getString("meta_json"));
+                        Object podcasts = parseJson(rs.getString("podcasts_json"), Object.class);
+                        boolean bookEnabled = rs.getBoolean("enabled");
+                        String title = rs.getString("title");
+                        rowById.put(bookId, new TextbookModuleService.BookRow(
+                                bookId, title == null ? "" : title, bookEnabled, meta, null, podcasts));
+
                         Map<String, Object> item = new LinkedHashMap<>();
                         item.put("id", bookId);
                         item.put("bookId", bookId);
-                        item.put("title", rs.getString("title"));
+                        item.put("title", title);
                         item.put("subtitle", rs.getString("subtitle"));
                         item.put("description", rs.getString("description"));
                         item.put("cover", rs.getString("cover"));
                         item.put("author", rs.getString("author"));
                         item.put("category", rs.getString("category"));
-                        item.put("enabled", rs.getBoolean("enabled"));
+                        item.put("enabled", bookEnabled);
                         item.put("updatedAt", formatTs(rs.getTimestamp("updated_at")));
                         Map<String, Long> typeCounts = new LinkedHashMap<>();
                         Map<String, Long> raw = counts.getOrDefault(bookId, Collections.emptyMap());
@@ -96,6 +110,24 @@ public class TextbookContentController {
                         item.put("graphEntityCount", graphCounts.getOrDefault(bookId, 0L));
                         books.add(item);
                     }
+                }
+                Map<String, TextbookModuleService.ChatAppBinding> chatApps =
+                        moduleService.loadChatAppBindings(conn, allBookIds);
+                for (Map<String, Object> item : books) {
+                    String bid = String.valueOf(item.get("bookId"));
+                    TextbookModuleService.BookRow row = rowById.get(bid);
+                    Map<String, Object> summary = TextbookModuleService.assembleBookSummary(
+                            row,
+                            counts.getOrDefault(bid, Collections.emptyMap()),
+                            graphCounts.getOrDefault(bid, 0L),
+                            chatApps.get(bid)
+                    );
+                    item.put("switchConfigured", summary.get("switchConfigured"));
+                    item.put("enabledModules", summary.get("enabledModules"));
+                    item.put("onlineModules", summary.get("onlineModules"));
+                    item.put("chatApp", summary.get("chatApp"));
+                    item.put("boundChatApp", summary.get("boundChatApp"));
+                    item.put("modules", summary.get("modules"));
                 }
                 return books;
             });
@@ -135,6 +167,13 @@ public class TextbookContentController {
                         out.put("catalog", parseJson(rs.getString("catalog_json"), Object.class));
                         out.put("podcasts", parseJson(rs.getString("podcasts_json"), Object.class));
                         out.put("updatedAt", formatTs(rs.getTimestamp("updated_at")));
+                        Map<String, Object> modSummary = moduleService.resolveBookModules(conn, bookId, false, null);
+                        out.put("switchConfigured", modSummary.get("switchConfigured"));
+                        out.put("enabledModules", modSummary.get("enabledModules"));
+                        out.put("onlineModules", modSummary.get("onlineModules"));
+                        out.put("chatApp", modSummary.get("chatApp"));
+                        out.put("boundChatApp", modSummary.get("boundChatApp"));
+                        out.put("modules", modSummary.get("modules"));
                         return out;
                     }
                 }
@@ -163,14 +202,40 @@ public class TextbookContentController {
         String category = str(body.get("category"));
         boolean enabled = body.get("enabled") == null || Boolean.TRUE.equals(body.get("enabled"));
 
+        boolean hasEnabledModules = body.containsKey("enabledModules") && body.get("enabledModules") != null;
+        List<String> enabledModules = hasEnabledModules
+                ? TextbookModuleService.normalizeModuleCodes(body.get("enabledModules"))
+                : null;
+
         try {
             String catalogJson = normalizeOptionalJson(body.get("catalog"), "[]");
             String podcastsJson = normalizeOptionalJson(body.get("podcasts"), "[]");
-            String metaJson = mapper.writeValueAsString(Map.of(
-                    "id", bookId, "title", title, "subtitle", subtitle,
-                    "description", description, "cover", cover, "author", author,
-                    "category", category, "enabled", enabled));
             pg.inTransaction(conn -> {
+                Map<String, Object> mergedMeta = new LinkedHashMap<>();
+                try (PreparedStatement existingPs = conn.prepareStatement(
+                        "SELECT meta_json::text FROM public.textbook_books WHERE book_id = ?")) {
+                    existingPs.setString(1, bookId);
+                    try (ResultSet rs = existingPs.executeQuery()) {
+                        if (rs.next()) {
+                            mergedMeta.putAll(TextbookModuleService.parseJsonMap(rs.getString(1)));
+                        }
+                    }
+                }
+                mergedMeta.put("id", bookId);
+                mergedMeta.put("title", title);
+                mergedMeta.put("subtitle", subtitle);
+                mergedMeta.put("description", description);
+                if (!cover.isEmpty() || !mergedMeta.containsKey("cover")) {
+                    mergedMeta.put("cover", cover);
+                }
+                mergedMeta.put("author", author);
+                mergedMeta.put("category", category);
+                mergedMeta.put("enabled", enabled);
+                if (hasEnabledModules) {
+                    mergedMeta.put("enabledModules", enabledModules);
+                }
+                String metaJson = mapper.writeValueAsString(mergedMeta);
+
                 try (PreparedStatement ps = conn.prepareStatement(
                         "INSERT INTO public.textbook_books (book_id, title, subtitle, description, cover, author, category, meta_json, catalog_json, podcasts_json, enabled, updated_by, updated_at) "
                                 + "VALUES (?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?, ?, now()) "
@@ -205,6 +270,93 @@ public class TextbookContentController {
         } catch (Exception e) {
             log.error("保存教材元数据失败", e);
             return Result.error("保存教材失败：" + e.getMessage());
+        }
+    }
+
+    /**
+     * 消费端查询单本教材已上线的 AI 资源模块（供外部电子书平台与用户端调用）。
+     *
+     * <p>判定口径：库里有数据 + 开关打开（且教材 enabled=true）即上线。
+     * 仅返回元信息与伴学接入标识（appId/knowledgeId），不返回教材正文或用户隐私。</p>
+     */
+    @IgnoreAuth
+    @GetMapping("/modules/check")
+    public Result<Map<String, Object>> modules(
+            @RequestParam("bookId") String bookId,
+            @RequestParam(value = "includeLessons", defaultValue = "false") boolean includeLessons,
+            @RequestParam(value = "lessonId", required = false) String lessonId) {
+        if (!BOOK_ID_RE.matcher(bookId).matches()) {
+            return Result.error("非法的教材 ID");
+        }
+        if (lessonId != null && !lessonId.isBlank() && !DOC_ID_RE.matcher(lessonId.trim()).matches()) {
+            return Result.error("非法的课时 ID");
+        }
+        try {
+            Map<String, Object> data = pg.withConnection(conn ->
+                    moduleService.resolveBookModules(conn, bookId, includeLessons,
+                            lessonId == null ? null : lessonId.trim()));
+            return Result.OK(data);
+        } catch (Exception e) {
+            log.error("查询教材 AI 模块上线状态失败, bookId={}", bookId, e);
+            return Result.error("查询教材 AI 模块失败：" + e.getMessage());
+        }
+    }
+
+    /**
+     * 消费端批量查询多本教材的书籍级 AI 模块上线摘要（书架页批量检查用，上限 100 本）。
+     */
+    @IgnoreAuth
+    @GetMapping("/modules/batch")
+    public Result<Map<String, Map<String, Object>>> modulesBatch(@RequestParam("bookIds") String bookIds) {
+        if (bookIds == null || bookIds.isBlank()) {
+            return Result.error("bookIds 不能为空");
+        }
+        List<String> ids = Arrays.stream(bookIds.split(","))
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .distinct()
+                .toList();
+        if (ids.isEmpty()) {
+            return Result.error("bookIds 不能为空");
+        }
+        if (ids.size() > 100) {
+            return Result.error("单次最多批量查询 100 本教材");
+        }
+        for (String id : ids) {
+            if (!BOOK_ID_RE.matcher(id).matches()) {
+                return Result.error("包含非法的教材 ID：" + id);
+            }
+        }
+        try {
+            Map<String, Map<String, Object>> data = pg.withConnection(conn ->
+                    moduleService.resolveBatchModules(conn, ids));
+            return Result.OK(data);
+        } catch (Exception e) {
+            log.error("批量查询教材 AI 模块失败", e);
+            return Result.error("批量查询教材 AI 模块失败：" + e.getMessage());
+        }
+    }
+
+    /** 管理员单独更新某本教材的 AI 资源模块上线开关 */
+    @PutMapping("/modules")
+    public Result<Map<String, Object>> saveModules(@RequestBody Map<String, Object> body) {
+        TextbookPgClient.Actor actor = pg.currentActor();
+        if (!actor.admin()) return Result.error(403, "仅管理员可配置教材 AI 模块开关");
+        String bookId = str(body.get("bookId"));
+        if (!BOOK_ID_RE.matcher(bookId).matches()) return Result.error("非法的教材 ID");
+        if (!body.containsKey("enabledModules") || body.get("enabledModules") == null) {
+            return Result.error("enabledModules 不能为空");
+        }
+        try {
+            List<String> enabledModules = TextbookModuleService.normalizeModuleCodes(body.get("enabledModules"));
+            Map<String, Object> updated = pg.inTransaction(conn ->
+                    moduleService.saveBookModuleSwitches(conn, bookId, enabledModules, actor.id()));
+            return Result.OK("教材 AI 模块开关已保存", updated);
+        } catch (IllegalArgumentException e) {
+            return Result.error(e.getMessage());
+        } catch (Exception e) {
+            log.error("保存教材 AI 模块开关失败, bookId={}", bookId, e);
+            return Result.error("保存教材 AI 模块开关失败：" + e.getMessage());
         }
     }
 

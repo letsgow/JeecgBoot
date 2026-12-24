@@ -4,11 +4,13 @@ import {
   fetchTextbookBooks,
   fetchTextbookFile,
   fetchTextbookManifest,
+  fetchTextbookModules,
   type TextbookContentType,
 } from '../../TextbookPortal.api';
 
 const detailCache = new Map<string, any>();
 const manifestCache = new Map<string, Record<string, string[]>>();
+const modulesCache = new Map<string, any>();
 const docCache = new Map<string, string>();
 const revCache = new Map<string, Record<string, number>>();
 let booksCache: any[] | null = null;
@@ -23,6 +25,7 @@ export function invalidateContentCache(bookId?: string) {
   if (!bookId) {
     detailCache.clear();
     manifestCache.clear();
+    modulesCache.clear();
     docCache.clear();
     revCache.clear();
     booksCache = null;
@@ -30,6 +33,7 @@ export function invalidateContentCache(bookId?: string) {
   }
   detailCache.delete(bookId);
   manifestCache.delete(bookId);
+  modulesCache.delete(bookId);
   revCache.delete(bookId);
   for (const key of Array.from(docCache.keys())) {
     if (key.startsWith(`${bookId}:`)) docCache.delete(key);
@@ -148,7 +152,23 @@ export async function loadJsonConfig(path: string): Promise<any> {
       return detail?.podcasts ?? [];
     }
     if (kind === 'modules') {
-      return { enabledModules: ['ideological', 'knowledge-points', 'kp', 'podcast', 'knowledge-cards', 'knowledge-graph'] };
+      if (!modulesCache.has(bid)) {
+        try {
+          const res = await fetchTextbookModules(bid);
+          const online = Array.isArray(res?.onlineModules) ? res.onlineModules : [];
+          modulesCache.set(bid, {
+            enabledModules: online,
+            modules: res?.modules || [],
+            chatApp: res?.chatApp || null,
+            bookEnabled: res?.bookEnabled !== false,
+          });
+        } catch {
+          modulesCache.set(bid, {
+            enabledModules: ['ideological', 'knowledge-points', 'podcast', 'knowledge-cards', 'knowledge-graph'],
+          });
+        }
+      }
+      return modulesCache.get(bid);
     }
     if (kind === 'graph') {
       return await fetchGraphData(bid);

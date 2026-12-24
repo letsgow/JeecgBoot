@@ -37,6 +37,10 @@
           <a-tag v-if="currentBook?.category" color="blue" class="tca-cat-tag">{{ currentBook.category }}</a-tag>
         </div>
         <a-space>
+          <a-button size="small" :disabled="!bookId" @click="openModulesModal">
+            <template #icon><AppstoreOutlined /></template>
+            AI模块开关
+          </a-button>
           <a-button size="small" :disabled="!bookId" @click="openBookModal(false)">
             <template #icon><EditOutlined /></template>
             维护教材
@@ -70,6 +74,37 @@
             <span class="tca-tile-unit">{{ t.unit }}</span>
           </div>
         </button>
+      </div>
+
+      <!-- 对外上线 AI 模块概览条（库里有数据 + 开关打开 = 已上线） -->
+      <div v-if="currentBook" class="tca-online-bar">
+        <div class="tca-online-bar-left">
+          <span class="tca-online-title">对外上线模块</span>
+          <a-tag v-if="!currentBook.enabled" color="red">教材已停用（全部下线）</a-tag>
+          <template v-else>
+            <a-tooltip
+              v-for="m in currentModuleStates"
+              :key="m.code"
+              :title="moduleStatusTooltip(m)"
+            >
+              <a-tag
+                :color="m.online ? 'success' : m.hasData && !m.switchEnabled ? 'warning' : 'default'"
+                class="tca-online-tag"
+              >
+                {{ m.name }}
+                <span class="tca-online-sub">
+                  {{ m.online ? '已上线' : m.hasData && !m.switchEnabled ? '已关' : '无数据' }}
+                </span>
+              </a-tag>
+            </a-tooltip>
+          </template>
+        </div>
+        <div class="tca-online-bar-right">
+          <a-tooltip title="复制外部电子书平台查询本教材上线模块的接口地址">
+            <a-button size="small" type="link" @click="copyExternalModulesUrl">复制消费端接口</a-button>
+          </a-tooltip>
+          <a-button size="small" type="link" @click="openModulesModal">配置开关</a-button>
+        </div>
       </div>
     </div>
 
@@ -631,6 +666,87 @@
         </div>
       </div>
     </a-modal>
+
+    <!-- AI 资源上线模块开关弹窗 -->
+    <a-modal
+      v-model:open="modulesModal.open"
+      width="680px"
+      :confirm-loading="modulesModal.saving"
+      ok-text="保存开关配置"
+      cancel-text="取消"
+      @ok="handleSaveModules"
+    >
+      <template #title>
+        <div class="tca-modal-head">
+          <span class="tca-modal-title">AI 资源上线模块开关</span>
+          <span class="tca-modal-desc">
+            {{ currentBook?.title || '' }}（{{ bookId }}）· 判定规则：库里有数据 + 开关打开 = 对外已上线
+          </span>
+        </div>
+      </template>
+
+      <div class="tca-modal-body">
+        <a-alert
+          v-if="currentBook && !currentBook.enabled"
+          type="warning"
+          show-icon
+          style="margin-bottom: 12px"
+          message="当前教材处于「暂不开放」状态，外部电子书平台查询时所有模块均视为未上线；如需开放请先在「维护教材」中开启用户端可见。"
+        />
+
+        <div class="tca-mod-switch-list">
+          <div v-for="m in currentModuleStates" :key="m.code" class="tca-mod-switch-row">
+            <div class="tca-mod-switch-info">
+              <div class="tca-mod-switch-name-row">
+                <span class="tca-mod-switch-name">{{ m.name }}</span>
+                <span class="tca-mod-switch-code">{{ m.code }}</span>
+                <a-tag
+                  :color="
+                    currentBook?.enabled && m.hasData && modulesModal.selected.includes(m.code)
+                      ? 'success'
+                      : m.hasData
+                        ? 'warning'
+                        : 'default'
+                  "
+                >
+                  {{
+                    currentBook?.enabled && m.hasData && modulesModal.selected.includes(m.code)
+                      ? '对外上线'
+                      : m.hasData
+                        ? '有数据未上线'
+                        : '库里暂无数据'
+                  }}
+                </a-tag>
+              </div>
+              <div class="tca-mod-switch-meta">
+                <template v-if="m.code === 'self-learning'">
+                  <span v-if="currentBook?.boundChatApp">
+                    已绑定伴学应用：{{ currentBook.boundChatApp.appName || currentBook.boundChatApp.appId }}
+                    （appId: {{ currentBook.boundChatApp.appId }}，knowledgeId: {{ currentBook.boundChatApp.knowledgeId }}）
+                  </span>
+                  <span v-else>尚未完成教材索引构建或未绑定启用中的教材伴学应用</span>
+                </template>
+                <template v-else>
+                  库内资源数：{{ m.count }}
+                </template>
+              </div>
+            </div>
+            <a-switch
+              :checked="modulesModal.selected.includes(m.code)"
+              @change="(checked: boolean) => toggleModuleSwitch(m.code, checked)"
+            />
+          </div>
+        </div>
+
+        <div class="tca-mod-api-hint">
+          <div class="tca-mod-api-title">外部电子书平台消费端检查接口：</div>
+          <code>GET /jeecg-boot/airag/textbook/content/modules/check?bookId={{ bookId }}&amp;includeLessons=true</code>
+          <div style="margin-top: 4px">
+            <code>GET /jeecg-boot/airag/textbook/content/modules/batch?bookIds={{ bookId }}</code>
+          </div>
+        </div>
+      </div>
+    </a-modal>
   </div>
 </template>
 
@@ -639,6 +755,7 @@
   import { useRouter } from 'vue-router';
   import { message } from 'ant-design-vue';
   import {
+    AppstoreOutlined,
     AuditOutlined,
     CloudUploadOutlined,
     EditOutlined,
@@ -661,13 +778,17 @@
     restoreGraphSnapshot,
     saveTextbookBook,
     saveTextbookFile,
+    saveTextbookModules,
+    TEXTBOOK_AI_MODULE_DEFS,
     type ContentFileItem,
     type GraphData,
     type ReviewContentType,
     type ReviewRecord,
+    type TextbookAiModuleCode,
     type TextbookBookDetail,
     type TextbookBookItem,
     type TextbookContentType,
+    type TextbookModuleState,
   } from '../TextbookPortal.api';
   import { useUserStore } from '/@/store/modules/user';
   import { uploadUrl } from '/@/api/common/api';
@@ -1195,6 +1316,88 @@
     }
   }
 
+  const currentModuleStates = computed<TextbookModuleState[]>(() => {
+    if (currentBook.value?.modules?.length) {
+      return currentBook.value.modules;
+    }
+    return TEXTBOOK_AI_MODULE_DEFS.map((d) => ({
+      code: d.code,
+      name: d.name,
+      scope: d.scope,
+      hasData: false,
+      switchEnabled: true,
+      online: false,
+      count: 0,
+    }));
+  });
+
+  function moduleStatusTooltip(m: TextbookModuleState): string {
+    if (m.online) {
+      return m.code === 'self-learning' && m.appId
+        ? `已上线 · appId: ${m.appId} / knowledgeId: ${m.knowledgeId}`
+        : `已上线 · 库内 ${m.count} 条数据`;
+    }
+    if (m.hasData && !m.switchEnabled) {
+      return `库内有 ${m.count} 条数据，但开关已关闭（对外未上线）`;
+    }
+    return m.switchEnabled ? '开关已打开，但库内暂无数据（对外未上线）' : '开关关闭且库内无数据';
+  }
+
+  const modulesModal = reactive({
+    open: false,
+    saving: false,
+    selected: [] as TextbookAiModuleCode[],
+  });
+
+  function openModulesModal() {
+    if (!currentBook.value) return;
+    const enabled = currentBook.value.enabledModules;
+    modulesModal.selected = Array.isArray(enabled)
+      ? [...enabled]
+      : TEXTBOOK_AI_MODULE_DEFS.map((d) => d.code);
+    modulesModal.open = true;
+  }
+
+  function toggleModuleSwitch(code: TextbookAiModuleCode, checked: boolean) {
+    if (checked) {
+      if (!modulesModal.selected.includes(code)) {
+        modulesModal.selected = [...modulesModal.selected, code];
+      }
+    } else {
+      modulesModal.selected = modulesModal.selected.filter((c) => c !== code);
+    }
+  }
+
+  async function handleSaveModules() {
+    if (!bookId.value) return;
+    modulesModal.saving = true;
+    try {
+      await saveTextbookModules({
+        bookId: bookId.value,
+        enabledModules: modulesModal.selected,
+      });
+      message.success('AI 模块上线开关已保存');
+      modulesModal.open = false;
+      await loadBooks();
+      await reloadCurrent();
+    } catch (e: any) {
+      message.error(e?.message || '保存 AI 模块开关失败');
+    } finally {
+      modulesModal.saving = false;
+    }
+  }
+
+  async function copyExternalModulesUrl() {
+    if (!bookId.value) return;
+    const url = `${window.location.origin}/jeecgboot/airag/textbook/content/modules/check?bookId=${bookId.value}&includeLessons=true`;
+    try {
+      await navigator.clipboard.writeText(url);
+      message.success('已复制消费端检查接口地址');
+    } catch {
+      message.info(url);
+    }
+  }
+
   const editModal = reactive({
     open: false,
     isNew: false,
@@ -1611,6 +1814,110 @@
   .tca-tile-unit {
     font-size: 12px;
     color: #64748b;
+  }
+
+  .tca-online-bar {
+    margin-top: 12px;
+    padding-top: 12px;
+    border-top: 1px dashed #e2e8f0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+
+  .tca-online-bar-left {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  .tca-online-bar-right {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .tca-online-title {
+    font-size: 12px;
+    font-weight: 600;
+    color: #475569;
+    margin-right: 4px;
+  }
+
+  .tca-online-tag {
+    margin-inline-end: 0;
+  }
+
+  .tca-online-sub {
+    opacity: 0.78;
+    font-size: 11px;
+    margin-left: 3px;
+  }
+
+  .tca-mod-switch-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .tca-mod-switch-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 12px;
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+    background: #f8fafc;
+  }
+
+  .tca-mod-switch-info {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+  }
+
+  .tca-mod-switch-name-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .tca-mod-switch-name {
+    font-size: 14px;
+    font-weight: 600;
+    color: #0f172a;
+  }
+
+  .tca-mod-switch-code {
+    font-size: 12px;
+    color: #64748b;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+
+  .tca-mod-switch-meta {
+    font-size: 12px;
+    color: #64748b;
+    word-break: break-all;
+  }
+
+  .tca-mod-api-hint {
+    margin-top: 14px;
+    padding: 10px 12px;
+    border-radius: 8px;
+    background: #f1f5f9;
+    font-size: 12px;
+    color: #334155;
+  }
+
+  .tca-mod-api-title {
+    font-weight: 600;
+    margin-bottom: 4px;
   }
 
   .tca-main-panel {

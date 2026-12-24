@@ -7,6 +7,64 @@ const REVIEW_BASE = '/airag/textbook/review';
 export type TextbookContentType = 'kp' | 'ideology' | 'card' | 'podcast' | 'unitGraph';
 export type ReviewContentType = 'kp' | 'ideology' | 'card' | 'podcast';
 export type ReviewStatus = 'approved' | 'revision_required';
+export type TextbookAiModuleCode =
+  | 'self-learning'
+  | 'knowledge-cards'
+  | 'knowledge-points'
+  | 'ideological'
+  | 'podcast'
+  | 'knowledge-graph'
+  | 'unit-graph';
+
+export const TEXTBOOK_AI_MODULE_DEFS: { code: TextbookAiModuleCode; name: string; scope: 'book' | 'lesson' }[] = [
+  { code: 'self-learning', name: 'AI伴学问答', scope: 'book' },
+  { code: 'knowledge-cards', name: '知识卡片', scope: 'lesson' },
+  { code: 'knowledge-points', name: '核心知识点', scope: 'lesson' },
+  { code: 'ideological', name: '课程思政', scope: 'lesson' },
+  { code: 'podcast', name: 'AI播客', scope: 'lesson' },
+  { code: 'knowledge-graph', name: '全书知识图谱', scope: 'lesson' },
+  { code: 'unit-graph', name: '单元图谱', scope: 'lesson' },
+];
+
+export interface TextbookChatAppBinding {
+  appId: string;
+  appName: string;
+  knowledgeId: string;
+  importId: string;
+}
+
+export interface TextbookModuleState {
+  code: TextbookAiModuleCode;
+  name: string;
+  scope: 'book' | 'lesson';
+  hasData: boolean;
+  switchEnabled: boolean;
+  online: boolean;
+  count: number;
+  appId?: string;
+  appName?: string;
+  knowledgeId?: string;
+  importId?: string;
+}
+
+export interface TextbookModulesResponse {
+  bookId: string;
+  title: string;
+  exists: boolean;
+  bookEnabled: boolean;
+  switchConfigured: boolean;
+  enabledModules: TextbookAiModuleCode[];
+  onlineModules: TextbookAiModuleCode[];
+  chatApp: TextbookChatAppBinding | null;
+  boundChatApp: TextbookChatAppBinding | null;
+  modules: TextbookModuleState[];
+  lessons?: Record<string, TextbookAiModuleCode[]>;
+  lesson?: {
+    lessonId: string;
+    lessonModules: TextbookAiModuleCode[];
+    onlineModules: TextbookAiModuleCode[];
+  };
+}
 
 export const CONTENT_TYPE_LABELS: Record<TextbookContentType | 'graph', string> = {
   ideology: '课程思政',
@@ -30,6 +88,12 @@ export interface TextbookBookItem {
   updatedAt?: string;
   counts: Record<string, number>;
   graphEntityCount: number;
+  switchConfigured?: boolean;
+  enabledModules?: TextbookAiModuleCode[];
+  onlineModules?: TextbookAiModuleCode[];
+  chatApp?: TextbookChatAppBinding | null;
+  boundChatApp?: TextbookChatAppBinding | null;
+  modules?: TextbookModuleState[];
 }
 
 export interface TextbookBookDetail extends TextbookBookItem {
@@ -152,7 +216,27 @@ export const saveTextbookBook = (params: {
   catalog?: string | Record<string, any> | any[];
   podcasts?: string | Record<string, any> | any[];
   enabled?: boolean;
+  enabledModules?: TextbookAiModuleCode[];
 }) => defHttp.put({ url: `${CONTENT_BASE}/book`, params });
+
+export const fetchTextbookModules = (bookId: string, options?: { includeLessons?: boolean; lessonId?: string }) =>
+  defHttp.get<TextbookModulesResponse>({
+    url: `${CONTENT_BASE}/modules/check`,
+    params: {
+      bookId,
+      ...(options?.includeLessons ? { includeLessons: true } : {}),
+      ...(options?.lessonId ? { lessonId: options.lessonId } : {}),
+    },
+  });
+
+export const fetchTextbookModulesBatch = (bookIds: string[]) =>
+  defHttp.get<Record<string, TextbookModulesResponse>>({
+    url: `${CONTENT_BASE}/modules/batch`,
+    params: { bookIds: bookIds.join(',') },
+  });
+
+export const saveTextbookModules = (params: { bookId: string; enabledModules: TextbookAiModuleCode[] }) =>
+  defHttp.put<TextbookModulesResponse>({ url: `${CONTENT_BASE}/modules`, params });
 
 export const fetchTextbookManifest = (bookId: string) =>
   defHttp.get<Record<TextbookContentType, string[]>>({ url: `${CONTENT_BASE}/manifest`, params: { bookId } });
