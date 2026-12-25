@@ -2,6 +2,9 @@ package org.jeecg.modules.airag.textbook.content;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.extern.slf4j.Slf4j;
 import org.jeecg.common.api.vo.Result;
 import org.jeecg.config.shiro.IgnoreAuth;
@@ -19,6 +22,8 @@ import java.util.regex.Pattern;
  * 教材知识图谱行级读写、多人协同保存（ops + rev 乐观锁）、快照恢复与导入接口。
  */
 @Slf4j
+@Tag(name = "教材知识图谱", description = "教材知识图谱的行级读写、多人协同保存（ops + rev 乐观锁）、"
+        + "快照恢复、graph.json 导入与变更审计。")
 @RestController
 @RequestMapping("/airag/textbook/graph")
 public class TextbookGraphController {
@@ -38,12 +43,14 @@ public class TextbookGraphController {
     }
 
     @IgnoreAuth
+    @Operation(summary = "健康检查", description = "检查 PostgreSQL 连接是否可用。")
     @GetMapping("/health")
     public Result<Map<String, Object>> health() {
         return Result.OK(pg.health());
     }
 
     /** 列出有知识图谱数据的教材 */
+    @Operation(summary = "图谱教材列表", description = "列出有知识图谱数据的教材，附带实体数、关系数与最后修改信息。")
     @GetMapping("/books")
     public Result<List<Map<String, Object>>> books() {
         try {
@@ -77,8 +84,10 @@ public class TextbookGraphController {
     }
 
     /** 读取整本教材的图谱数据（entities + relations + metadata + docVersion） */
+    @Operation(summary = "读取整书图谱", description = "返回整本教材的图谱数据：entities、relations、metadata 与 docVersion。")
     @GetMapping("/data")
-    public Result<Map<String, Object>> data(@RequestParam("bookId") String bookId) {
+    public Result<Map<String, Object>> data(
+            @Parameter(description = "教材 ID", required = true) @RequestParam("bookId") String bookId) {
         if (!BOOK_ID_RE.matcher(bookId).matches()) return Result.error("非法的教材 ID");
         try {
             Map<String, Object> graph = pg.withConnection(conn -> loadGraph(conn, bookId));
@@ -90,6 +99,8 @@ public class TextbookGraphController {
     }
 
     /** 多人协同行级保存（ops + rev 乐观锁）或整图保存 */
+    @Operation(summary = "保存图谱", description = "传 ops 时走多人协同行级保存（ops + rev 乐观锁），否则整图覆盖保存。"
+            + "存在冲突时返回 code=409，result.code=GRAPH_EDIT_CONFLICT 并带 conflicts 明细。")
     @PostMapping("/save")
     @SuppressWarnings("unchecked")
     public Result<Map<String, Object>> save(@RequestBody Map<String, Object> body) {
@@ -123,6 +134,8 @@ public class TextbookGraphController {
     }
 
     /** 管理员导入 graph.json（自动保留 initial / pre-import 快照） */
+    @Operation(summary = "导入整书图谱", description = "管理员导入 graph.json，导入前自动保留 pre-import 快照，"
+            + "首次导入还会额外保留 initial 快照。仅管理员可调用。")
     @PostMapping("/import")
     @SuppressWarnings("unchecked")
     public Result<Map<String, Object>> importGraph(@RequestBody Map<String, Object> body) {
@@ -170,8 +183,10 @@ public class TextbookGraphController {
     }
 
     /** 查询整书快照列表 */
+    @Operation(summary = "查询图谱快照列表", description = "按创建时间倒序返回整书快照，含实体数与关系数。")
     @GetMapping("/snapshots")
-    public Result<List<Map<String, Object>>> snapshots(@RequestParam("bookId") String bookId) {
+    public Result<List<Map<String, Object>>> snapshots(
+            @Parameter(description = "教材 ID", required = true) @RequestParam("bookId") String bookId) {
         if (!BOOK_ID_RE.matcher(bookId).matches()) return Result.error("非法的教材 ID");
         try {
             List<Map<String, Object>> list = pg.withConnection(conn -> {
@@ -206,6 +221,7 @@ public class TextbookGraphController {
     }
 
     /** 恢复至指定快照（恢复前自动存 pre-restore 快照） */
+    @Operation(summary = "恢复到图谱快照", description = "按 label 恢复至指定快照，恢复前自动保存 pre-restore 快照。仅管理员可调用。")
     @PostMapping("/restore")
     @SuppressWarnings("unchecked")
     public Result<Map<String, Object>> restore(@RequestBody Map<String, Object> body) {
@@ -250,9 +266,11 @@ public class TextbookGraphController {
     }
 
     /** 查询图谱变更审计日志 */
+    @Operation(summary = "查询图谱变更审计", description = "按时间倒序返回图谱变更操作日志，最多返回 200 条。")
     @GetMapping("/ops")
-    public Result<List<Map<String, Object>>> ops(@RequestParam("bookId") String bookId,
-                                                 @RequestParam(value = "limit", defaultValue = "50") int limit) {
+    public Result<List<Map<String, Object>>> ops(
+            @Parameter(description = "教材 ID", required = true) @RequestParam("bookId") String bookId,
+            @Parameter(description = "返回条数上限，最大 200") @RequestParam(value = "limit", defaultValue = "50") int limit) {
         if (!BOOK_ID_RE.matcher(bookId).matches()) return Result.error("非法的教材 ID");
         int safeLimit = Math.max(1, Math.min(limit, 200));
         try {

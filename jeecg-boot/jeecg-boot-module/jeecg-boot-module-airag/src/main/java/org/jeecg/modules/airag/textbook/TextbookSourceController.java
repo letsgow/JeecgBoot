@@ -1,5 +1,8 @@
 package org.jeecg.modules.airag.textbook;
 
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.extern.slf4j.Slf4j;
 import org.jeecg.common.api.vo.Result;
 import org.jeecg.config.shiro.IgnoreAuth;
@@ -29,6 +32,7 @@ import java.util.Map;
  * <p>当前为开发接入阶段，沿用教材模块的 {@code @IgnoreAuth} 免登录；上线前必须补鉴权。</p>
  */
 @Slf4j
+@Tag(name = "教材来源上传", description = "教材块 JSON / Markdown 与知识图谱 graph.json 的暂存上传与构建（开发接入阶段，免登录，上线前须补鉴权）。")
 @RestController
 @RequestMapping("/airag/textbook/source")
 public class TextbookSourceController {
@@ -42,9 +46,12 @@ public class TextbookSourceController {
      * <p>浏览器一次只能可靠地提交一个文件，页面按文件夹批量选择时逐个调用本接口。</p>
      */
     @IgnoreAuth
+    @Operation(summary = "上传教材源文件", description = "上传单个课时的块 JSON 或 Markdown 源文件，服务端统一转成块 JSON 暂存；"
+            + "页面按文件夹批量选择时逐个调用本接口。只接受 .json 与 .md。")
     @PostMapping("/uploadTextbook")
-    public Result<?> uploadTextbook(@RequestParam("knowledgeId") String knowledgeId,
-                                    @RequestParam("file") MultipartFile file) {
+    public Result<?> uploadTextbook(
+            @Parameter(description = "知识库 ID，原始十进制字符串", required = true) @RequestParam("knowledgeId") String knowledgeId,
+            @Parameter(description = "教材源文件，.json 或 .md", required = true) @RequestParam("file") MultipartFile file) {
         return execute(knowledgeId, service -> {
             if (file == null || file.getOriginalFilename() == null) {
                 throw new IllegalArgumentException("教材上传仅接受 .json 或 .md 文件");
@@ -72,10 +79,12 @@ public class TextbookSourceController {
 
     /** 上传知识图谱 graph.json（每本教材只保留一份）。 */
     @IgnoreAuth
+    @Operation(summary = "上传知识图谱", description = "上传 graph.json，每本教材只保留一份，会覆盖已有暂存图谱。")
     @PostMapping("/uploadGraph")
-    public Result<?> uploadGraph(@RequestParam("knowledgeId") String knowledgeId,
-                                 @RequestParam("file") MultipartFile file,
-                                 @RequestParam(value = "textbookId", required = false) String textbookId) {
+    public Result<?> uploadGraph(
+            @Parameter(description = "知识库 ID，原始十进制字符串", required = true) @RequestParam("knowledgeId") String knowledgeId,
+            @Parameter(description = "图谱文件 graph.json", required = true) @RequestParam("file") MultipartFile file,
+            @Parameter(description = "教材 ID，可选") @RequestParam(value = "textbookId", required = false) String textbookId) {
         return execute(knowledgeId, service ->
                 Result.OK("知识图谱已上传", service.saveGraphSource(file.getOriginalFilename(), read(file), textbookId)));
     }
@@ -86,25 +95,31 @@ public class TextbookSourceController {
      * @param category {@code textbook}、{@code graph} 或空（返回全部）
      */
     @IgnoreAuth
+    @Operation(summary = "查询暂存文件清单", description = "列出当前已暂存的教材块文件与图谱文件。")
     @GetMapping("/list")
-    public Result<?> list(@RequestParam("knowledgeId") String knowledgeId,
-                          @RequestParam(value = "category", required = false) String category,
-                          @RequestParam(value = "textbookId", required = false) String textbookId) {
+    public Result<?> list(
+            @Parameter(description = "知识库 ID，原始十进制字符串", required = true) @RequestParam("knowledgeId") String knowledgeId,
+            @Parameter(description = "分类：textbook / graph，留空返回全部") @RequestParam(value = "category", required = false) String category,
+            @Parameter(description = "教材 ID，可选") @RequestParam(value = "textbookId", required = false) String textbookId) {
         return execute(knowledgeId, service -> Result.OK(service.listSources(category, textbookId)));
     }
 
     @IgnoreAuth
+    @Operation(summary = "查询暂存文件详情", description = "按暂存记录 ID 读取单个文件的内容详情。")
     @GetMapping("/detail")
-    public Result<?> detail(@RequestParam("knowledgeId") String knowledgeId,
-                            @RequestParam("id") String id) {
+    public Result<?> detail(
+            @Parameter(description = "知识库 ID，原始十进制字符串", required = true) @RequestParam("knowledgeId") String knowledgeId,
+            @Parameter(description = "暂存记录 ID", required = true) @RequestParam("id") String id) {
         return execute(knowledgeId, service -> Result.OK(service.sourceDetail(id)));
     }
 
     /** 删除指定的暂存文件，ids 为逗号分隔的暂存记录 id。 */
     @IgnoreAuth
+    @Operation(summary = "删除暂存文件", description = "按逗号分隔的暂存记录 ID 批量删除。")
     @PostMapping("/delete")
-    public Result<?> delete(@RequestParam("knowledgeId") String knowledgeId,
-                            @RequestParam("ids") String ids) {
+    public Result<?> delete(
+            @Parameter(description = "知识库 ID，原始十进制字符串", required = true) @RequestParam("knowledgeId") String knowledgeId,
+            @Parameter(description = "逗号分隔的暂存记录 ID", required = true) @RequestParam("ids") String ids) {
         return execute(knowledgeId, service -> {
             List<String> idList = Arrays.stream(ids.split(",")).map(String::trim)
                     .filter(id -> !id.isEmpty()).toList();
@@ -115,10 +130,12 @@ public class TextbookSourceController {
 
     /** 清空某分类的暂存文件；category 为空时清空全部。 */
     @IgnoreAuth
+    @Operation(summary = "清空暂存文件", description = "清空指定分类的暂存文件；category 留空时清空全部。请谨慎调用。")
     @PostMapping("/clear")
-    public Result<?> clear(@RequestParam("knowledgeId") String knowledgeId,
-                           @RequestParam(value = "category", required = false) String category,
-                           @RequestParam(value = "textbookId", required = false) String textbookId) {
+    public Result<?> clear(
+            @Parameter(description = "知识库 ID，原始十进制字符串", required = true) @RequestParam("knowledgeId") String knowledgeId,
+            @Parameter(description = "分类：textbook / graph，留空清空全部") @RequestParam(value = "category", required = false) String category,
+            @Parameter(description = "教材 ID，可选") @RequestParam(value = "textbookId", required = false) String textbookId) {
         return execute(knowledgeId, service -> {
             service.clearSources(category, textbookId);
             return Result.OK("已清空", service.listSources(null, textbookId));
@@ -131,9 +148,12 @@ public class TextbookSourceController {
      * <p>构建包含远端向量化，耗时取决于教材规模，页面需按长时间请求处理。</p>
      */
     @IgnoreAuth
+    @Operation(summary = "构建教材索引", description = "把当前暂存的「教材 + 知识图谱」合并构建成一个可用导入版本，含远端向量化，"
+            + "耗时取决于教材规模，客户端需按长时间请求处理。")
     @PostMapping("/build")
-    public Result<?> build(@RequestParam("knowledgeId") String knowledgeId,
-                           @RequestParam(value = "textbookId", required = false) String textbookId) {
+    public Result<?> build(
+            @Parameter(description = "知识库 ID，原始十进制字符串", required = true) @RequestParam("knowledgeId") String knowledgeId,
+            @Parameter(description = "教材 ID，可选") @RequestParam(value = "textbookId", required = false) String textbookId) {
         return execute(knowledgeId, service -> Result.OK("教材索引构建完成", service.buildFromSources(textbookId)));
     }
 

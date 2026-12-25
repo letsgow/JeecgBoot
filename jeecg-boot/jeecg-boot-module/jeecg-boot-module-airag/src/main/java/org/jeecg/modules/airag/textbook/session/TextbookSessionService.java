@@ -9,6 +9,7 @@ import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import com.fasterxml.jackson.annotation.JsonFormat;
 import lombok.extern.slf4j.Slf4j;
 import org.jeecg.modules.airag.textbook.TextbookAskParams;
+import org.jeecg.modules.airag.textbook.TextbookAgentResolver;
 import org.jeecg.modules.airag.textbook.session.entity.AiragTextbookMessage;
 import org.jeecg.modules.airag.textbook.session.entity.AiragTextbookSession;
 import org.jeecg.modules.airag.textbook.session.mapper.AiragTextbookMessageMapper;
@@ -86,15 +87,19 @@ public class TextbookSessionService {
     private final TransactionTemplate transactionTemplate;
     /** Redis 只缓存最近 5 个完整成功轮次；没配 Redis 或读写异常时全部回源数据库。 */
     private final StringRedisTemplate redisTemplate;
+    /** 按 appId 解析应用绑定的知识库，供只传 appId 的会话接口使用。 */
+    private final TextbookAgentResolver agentResolver;
 
     public TextbookSessionService(AiragTextbookSessionMapper sessionMapper,
                                   AiragTextbookMessageMapper messageMapper,
                                   PlatformTransactionManager transactionManager,
-                                  Optional<StringRedisTemplate> redisTemplate) {
+                                  Optional<StringRedisTemplate> redisTemplate,
+                                  TextbookAgentResolver agentResolver) {
         this.sessionMapper = sessionMapper;
         this.messageMapper = messageMapper;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
         this.redisTemplate = redisTemplate.orElse(null);
+        this.agentResolver = agentResolver;
     }
 
     /** 会话视图。 */
@@ -163,13 +168,16 @@ public class TextbookSessionService {
      * @param sessionId     会话 ID，可为空（服务端生成）
      * @param userId        业务侧用户标识，可空；暂不做校验，空值表示不限制归属
      * @param appId         教材 Agent 应用 ID，必填
-     * @param knowledgeId   知识库 ID，必填
+     * @param knowledgeId   知识库 ID，可空；为空时按 {@code appId} 取应用绑定的第一个有效知识库
      */
     public SessionView open(String sessionId, String userId, String appId, String knowledgeId) {
         String ownerId = normalizeUserId(userId);
         String resolvedSessionId = isBlank(sessionId) ? IdWorker.getIdStr() : requireBusinessId(sessionId, "sessionId");
         String resolvedAppId = requireDecimalId(appId, "appId", true);
-        String resolvedKnowledgeId = requireDecimalId(knowledgeId, "knowledgeId", true);
+        // 未传知识库时沿用问答接口的口径：由应用绑定关系推导，避免调用方重复维护这份映射。
+        String resolvedKnowledgeId = isBlank(knowledgeId)
+                ? agentResolver.resolveKnowledgeId(resolvedAppId)
+                : requireDecimalId(knowledgeId, "knowledgeId", true);
         try {
             return transactionTemplate.execute(status ->
                     openInTransaction(resolvedSessionId, ownerId, resolvedAppId, resolvedKnowledgeId));

@@ -1,5 +1,8 @@
 package org.jeecg.modules.airag.textbook;
 
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.extern.slf4j.Slf4j;
@@ -24,6 +27,8 @@ import java.util.Map;
  * 网页问答独立校验 Portal 登录态；调试入口仍需限制在内网。</p>
  */
 @Slf4j
+@Tag(name = "教材问答", description = "教材 AI 问答（SSE 流式）与分片正文查询。"
+        + " /chat 走学生端 Portal 令牌校验，/chat/complete 为内网调试入口，/chunk 免登录。")
 @RestController
 @RequestMapping("/airag/textbook")
 public class TextbookChatController {
@@ -52,6 +57,8 @@ public class TextbookChatController {
      * SseEmitter 本身会正确设置响应类型，与现有对话接口保持一致即可。</p>
      */
     @IgnoreAuth
+    @Operation(summary = "教材问答（调试）", description = "内网调试接口，不走学生 Token 校验，需显式传 knowledgeId；"
+            + "额外返回 intent、tool 调试事件，不要暴露给公网。响应为 text/event-stream。")
     @PostMapping("/chat/complete")
     public SseEmitter chat(@RequestBody TextbookAskParams params) {
         return textbookChatService.ask(params);
@@ -59,6 +66,9 @@ public class TextbookChatController {
 
     /** 仅跳过 Jeecg 登录；校验 Portal 身份后才允许创建或恢复会话。 */
     @IgnoreAuth
+    @Operation(summary = "教材问答（网页端）", description = "学生端网页问答，需带 Authorization: Bearer <学习令牌>，"
+            + "服务端用 Token 的 sub 覆盖 userId。知识库由应用绑定决定，可不传 knowledgeId。响应为 text/event-stream，"
+            + "只下发 session / message / done / error 事件。401=令牌不合法，403=无权限或应用绑定不符，503=服务端公钥未配置。")
     @PostMapping("/chat")
     public SseEmitter simpleChat(@RequestBody TextbookAskParams params, HttpServletRequest request,
                                  HttpServletResponse response) {
@@ -96,10 +106,13 @@ public class TextbookChatController {
      * @param chunkId     分片 ID，来自 tool 事件的 hits[].chunkId
      */
     @IgnoreAuth
+    @Operation(summary = "查询分片正文", description = "按分片 ID 查询教材分片详情。问答 SSE 事件只带分片标识，"
+            + "调试面板需要看正文时按需调用本接口。")
     @GetMapping(value = "/chunk")
-    public Result<Map<String, Object>> chunk(@RequestParam("knowledgeId") String knowledgeId,
-                                             @RequestParam("chunkId") String chunkId,
-                                             @RequestParam(value = "importId", required = false) String importId) {
+    public Result<Map<String, Object>> chunk(
+            @Parameter(description = "知识库 ID，原始十进制字符串") @RequestParam("knowledgeId") String knowledgeId,
+            @Parameter(description = "分片 ID，来自 SSE tool/done 事件的 hits[].chunkId") @RequestParam("chunkId") String chunkId,
+            @Parameter(description = "导入批次 ID，可选") @RequestParam(value = "importId", required = false) String importId) {
         if (knowledgeId == null || !knowledgeId.matches("[0-9]{1,32}")) {
             return Result.error("知识库 ID 必须是原始十进制字符串");
         }

@@ -1,5 +1,8 @@
 package org.jeecg.modules.airag.textbook.content;
 
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.extern.slf4j.Slf4j;
 import org.jeecg.common.api.vo.Result;
 import org.jeecg.config.shiro.IgnoreAuth;
@@ -18,6 +21,8 @@ import java.util.*;
  * 审核记录与复审通知均只追加（append-only），历史即审计日志。</p>
  */
 @Slf4j
+@Tag(name = "教材内容审核", description = "教材内容审核流：审核记录、复审通知与审核分工。"
+        + " 审核记录与复审通知均只追加（append-only），历史即审计日志。")
 @RestController
 @RequestMapping("/airag/textbook/review")
 public class TextbookReviewController {
@@ -32,17 +37,21 @@ public class TextbookReviewController {
     private TextbookPgClient pg;
 
     @IgnoreAuth
+    @Operation(summary = "健康检查", description = "检查 PostgreSQL 连接是否可用。")
     @GetMapping("/health")
     public Result<Map<String, Object>> health() {
         return Result.OK(pg.health());
     }
 
     /** 某条内容的最新一条审核结论 */
+    @Operation(summary = "查询最新审核结论", description = "返回某条内容在当前审核层级下的最新一条审核结论，无记录时 record 为 null。")
     @GetMapping("/latest")
-    public Result<Map<String, Object>> latest(@RequestParam("bookId") String bookId,
-                                              @RequestParam("contentType") String contentType,
-                                              @RequestParam(value = "reviewLevel", defaultValue = "lesson") String reviewLevel,
-                                              @RequestParam("contentId") String contentId) {
+    public Result<Map<String, Object>> latest(
+            @Parameter(description = "教材 ID", required = true) @RequestParam("bookId") String bookId,
+            @Parameter(description = "内容类型：card / podcast / ideology / kp", required = true)
+            @RequestParam("contentType") String contentType,
+            @Parameter(description = "审核层级：lesson / global") @RequestParam(value = "reviewLevel", defaultValue = "lesson") String reviewLevel,
+            @Parameter(description = "内容 ID", required = true) @RequestParam("contentId") String contentId) {
         if (!CONTENT_TYPES.contains(contentType)) return Result.error("不支持的审核类型");
         try {
             Map<String, Object> record = pg.withConnection(conn -> {
@@ -71,13 +80,16 @@ public class TextbookReviewController {
     }
 
     /** 某条内容的审核历史（时间倒序） */
+    @Operation(summary = "查询内容审核历史", description = "按时间倒序分页返回某条内容的审核记录，pageSize 上限 100。")
     @GetMapping("/history")
-    public Result<Map<String, Object>> history(@RequestParam("bookId") String bookId,
-                                               @RequestParam("contentType") String contentType,
-                                               @RequestParam(value = "reviewLevel", defaultValue = "lesson") String reviewLevel,
-                                               @RequestParam("contentId") String contentId,
-                                               @RequestParam(value = "page", defaultValue = "1") int page,
-                                               @RequestParam(value = "pageSize", defaultValue = "20") int pageSize) {
+    public Result<Map<String, Object>> history(
+            @Parameter(description = "教材 ID", required = true) @RequestParam("bookId") String bookId,
+            @Parameter(description = "内容类型：card / podcast / ideology / kp", required = true)
+            @RequestParam("contentType") String contentType,
+            @Parameter(description = "审核层级：lesson / global") @RequestParam(value = "reviewLevel", defaultValue = "lesson") String reviewLevel,
+            @Parameter(description = "内容 ID", required = true) @RequestParam("contentId") String contentId,
+            @Parameter(description = "页码，从 1 开始") @RequestParam(value = "page", defaultValue = "1") int page,
+            @Parameter(description = "每页条数，上限 100") @RequestParam(value = "pageSize", defaultValue = "20") int pageSize) {
         if (!CONTENT_TYPES.contains(contentType)) return Result.error("不支持的审核类型");
         int safePage = Math.max(1, page);
         int safeSize = Math.max(1, Math.min(pageSize, 100));
@@ -129,9 +141,12 @@ public class TextbookReviewController {
     }
 
     /** 一本书 + 一种内容类型的全部最新结论（课时角标与汇总条） */
+    @Operation(summary = "查询审核汇总", description = "返回一本书（可限定内容类型）的全部最新审核结论，供课时角标与汇总条使用。")
     @GetMapping("/summary")
-    public Result<Map<String, Object>> summary(@RequestParam("bookId") String bookId,
-                                               @RequestParam(value = "contentType", required = false) String contentType) {
+    public Result<Map<String, Object>> summary(
+            @Parameter(description = "教材 ID", required = true) @RequestParam("bookId") String bookId,
+            @Parameter(description = "内容类型，可选；留空返回全部类型")
+            @RequestParam(value = "contentType", required = false) String contentType) {
         try {
             Map<String, Object> res = pg.withConnection(conn -> {
                 String sql = (contentType != null && CONTENT_TYPES.contains(contentType))
@@ -163,13 +178,17 @@ public class TextbookReviewController {
     }
 
     /** 审核记录总表（支持多条件筛选 + 分页） */
+    @Operation(summary = "查询审核记录总表", description = "支持按教材、内容类型、审核状态、审核人筛选并分页，pageSize 上限 100。")
     @GetMapping("/records")
-    public Result<Map<String, Object>> records(@RequestParam(value = "bookId", required = false) String bookId,
-                                               @RequestParam(value = "contentType", required = false) String contentType,
-                                               @RequestParam(value = "status", required = false) String status,
-                                               @RequestParam(value = "reviewerId", required = false) String reviewerId,
-                                               @RequestParam(value = "page", defaultValue = "1") int page,
-                                               @RequestParam(value = "pageSize", defaultValue = "20") int pageSize) {
+    public Result<Map<String, Object>> records(
+            @Parameter(description = "教材 ID，可选") @RequestParam(value = "bookId", required = false) String bookId,
+            @Parameter(description = "内容类型，可选：card / podcast / ideology / kp")
+            @RequestParam(value = "contentType", required = false) String contentType,
+            @Parameter(description = "审核状态，可选：approved / revision_required")
+            @RequestParam(value = "status", required = false) String status,
+            @Parameter(description = "审核人 ID，可选") @RequestParam(value = "reviewerId", required = false) String reviewerId,
+            @Parameter(description = "页码，从 1 开始") @RequestParam(value = "page", defaultValue = "1") int page,
+            @Parameter(description = "每页条数，上限 100") @RequestParam(value = "pageSize", defaultValue = "20") int pageSize) {
         int safePage = Math.max(1, page);
         int safeSize = Math.max(1, Math.min(pageSize, 100));
         int offset = (safePage - 1) * safeSize;
@@ -219,6 +238,7 @@ public class TextbookReviewController {
     }
 
     /** 追加一条审核记录 */
+    @Operation(summary = "提交审核记录", description = "追加一条审核记录（append-only）。退回修改（revision_required）时必须填 suggestion。")
     @PostMapping("/records")
     public Result<Map<String, Object>> createRecord(@RequestBody Map<String, Object> body) {
         String bookId = str(body.get("bookId"));
@@ -292,10 +312,12 @@ public class TextbookReviewController {
     }
 
     /** 查询复审通知 */
+    @Operation(summary = "查询复审通知", description = "按教材（可筛内容类型与内容 ID）查询复审通知，按时间倒序最多返回 100 条。")
     @GetMapping("/notices")
-    public Result<List<Map<String, Object>>> notices(@RequestParam("bookId") String bookId,
-                                                     @RequestParam(value = "contentType", required = false) String contentType,
-                                                     @RequestParam(value = "contentId", required = false) String contentId) {
+    public Result<List<Map<String, Object>>> notices(
+            @Parameter(description = "教材 ID", required = true) @RequestParam("bookId") String bookId,
+            @Parameter(description = "内容类型，可选") @RequestParam(value = "contentType", required = false) String contentType,
+            @Parameter(description = "内容 ID，可选") @RequestParam(value = "contentId", required = false) String contentId) {
         StringBuilder sql = new StringBuilder(
                 "SELECT id, book_id, content_type, content_id, unit_id, lesson_id, kind, message, "
                         + "actor_id, actor_name, resolved_record_id, created_at FROM public.review_notices WHERE book_id = ?");
@@ -338,6 +360,7 @@ public class TextbookReviewController {
     }
 
     /** 管理员发布复审通知 */
+    @Operation(summary = "发布复审通知", description = "管理员发布复审通知（append-only）。仅管理员可调用。")
     @PostMapping("/notices")
     public Result<Map<String, Object>> createNotice(@RequestBody Map<String, Object> body) {
         TextbookPgClient.Actor actor = pg.currentActor();
@@ -390,9 +413,11 @@ public class TextbookReviewController {
     }
 
     /** 查询审核分工 */
+    @Operation(summary = "查询审核分工", description = "查询一本书的审核分工记录，可按 tag 筛选。")
     @GetMapping("/assignments")
-    public Result<List<Map<String, Object>>> assignments(@RequestParam("bookId") String bookId,
-                                                         @RequestParam(value = "tag", required = false) String tag) {
+    public Result<List<Map<String, Object>>> assignments(
+            @Parameter(description = "教材 ID", required = true) @RequestParam("bookId") String bookId,
+            @Parameter(description = "分工标签，可选") @RequestParam(value = "tag", required = false) String tag) {
         try {
             List<Map<String, Object>> list = pg.withConnection(conn -> {
                 String sql = (tag != null && !tag.isBlank())
@@ -426,6 +451,8 @@ public class TextbookReviewController {
     }
 
     /** 保存审核分工（按 bookId + tag 全量覆盖） */
+    @Operation(summary = "保存审核分工", description = "按 bookId + tag 全量覆盖保存审核分工；role 仅支持 reviewer / graph_editor，"
+            + "scopeType 仅支持 book / unit / lesson。")
     @PutMapping("/assignments")
     public Result<Map<String, Object>> saveAssignments(@RequestBody Map<String, Object> body) {
         String bookId = str(body.get("bookId"));

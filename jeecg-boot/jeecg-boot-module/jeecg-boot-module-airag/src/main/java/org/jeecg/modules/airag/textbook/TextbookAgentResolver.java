@@ -71,6 +71,27 @@ public class TextbookAgentResolver {
         return Optional.of(new ResolvedStudy(resolve(app, metadata, resolvedTextbookId), resolvedKnowledgeId));
     }
 
+    /**
+     * 按应用 ID 取默认知识库：绑定的第一个有效十进制 ID。
+     *
+     * <p>与 {@link #resolveStudy} 的「未传 knowledgeId」分支保持同一口径，供只传 appId 的会话接口复用，
+     * 避免会话表里的 knowledge_id 与网页问答实际检索的知识库不一致。</p>
+     */
+    public String resolveKnowledgeId(String appId) {
+        if (oConvertUtils.isEmpty(appId)) {
+            throw new JeecgBootException("请提供教材应用 ID");
+        }
+        AiragApp app = airagAppMapper.getByIdIgnoreTenant(appId);
+        if (app == null) {
+            throw new JeecgBootException("教材应用不存在：" + appId);
+        }
+        List<String> boundKnowledgeIds = boundKnowledgeIds(app.getKnowledgeIds());
+        if (boundKnowledgeIds.isEmpty()) {
+            throw new JeecgBootException("教材应用未绑定知识库：" + appId);
+        }
+        return boundKnowledgeIds.get(0);
+    }
+
     /** 应用知识库支持逗号分隔的多个 ID，忽略历史数据里的空白字符。 */
     private List<String> boundKnowledgeIds(String knowledgeIds) {
         List<String> result = new ArrayList<>();

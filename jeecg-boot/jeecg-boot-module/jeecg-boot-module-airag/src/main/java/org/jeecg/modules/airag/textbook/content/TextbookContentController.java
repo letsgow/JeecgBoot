@@ -4,6 +4,9 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.extern.slf4j.Slf4j;
 import org.jeecg.common.api.vo.Result;
 import org.jeecg.config.shiro.IgnoreAuth;
@@ -25,6 +28,8 @@ import java.util.regex.Pattern;
  * 以及教材目录与播客元数据（textbook_books）。</p>
  */
 @Slf4j
+@Tag(name = "教材衍生内容", description = "思政、知识点、知识卡片、播客台词、单元图谱五类教材衍生内容的查看与编辑，"
+        + "以及教材元数据（textbook_books）、AI 模块开关、内容版本与回滚。")
 @RestController
 @RequestMapping("/airag/textbook/content")
 public class TextbookContentController {
@@ -50,12 +55,15 @@ public class TextbookContentController {
     private PortalLoginVerifier portalLoginVerifier;
 
     @IgnoreAuth
+    @Operation(summary = "健康检查", description = "检查 PostgreSQL 连接是否可用。")
     @GetMapping("/health")
     public Result<Map<String, Object>> health() {
         return Result.OK(pg.health());
     }
 
     /** 获取全部教材及每本书各类型内容统计 */
+    @Operation(summary = "教材列表与内容统计", description = "返回全部教材，并附带每本书五类内容与知识图谱的数量统计、"
+            + "AI 模块上线摘要与绑定问答应用。")
     @GetMapping("/books")
     public Result<List<Map<String, Object>>> books() {
         try {
@@ -148,8 +156,10 @@ public class TextbookContentController {
     }
 
     /** 获取单本教材的目录与播客元数据 */
+    @Operation(summary = "单本教材详情", description = "返回教材元数据、目录 catalog、播客元数据与 AI 模块上线摘要。")
     @GetMapping("/book")
-    public Result<Map<String, Object>> book(@RequestParam("bookId") String bookId) {
+    public Result<Map<String, Object>> book(
+            @Parameter(description = "教材 ID", required = true) @RequestParam("bookId") String bookId) {
         if (!BOOK_ID_RE.matcher(bookId).matches()) {
             return Result.error("非法的教材 ID");
         }
@@ -196,6 +206,8 @@ public class TextbookContentController {
     }
 
     /** 管理员新增或更新教材元数据（含可选 catalog / podcasts JSON） */
+    @Operation(summary = "保存教材元数据", description = "管理员新增或更新教材元数据，可同时提交 catalog 与 podcasts JSON；"
+            + "仅管理员可调用。")
     @PutMapping("/book")
     public Result<Map<String, Object>> saveBook(@RequestBody Map<String, Object> body) {
         TextbookPgClient.Actor actor = pg.currentActor();
@@ -289,11 +301,13 @@ public class TextbookContentController {
      * 仅返回元信息与伴学接入标识（appId/knowledgeId），不返回教材正文或用户隐私。</p>
      */
     @IgnoreAuth
+    @Operation(summary = "查询教材 AI 模块上线状态", description = "仅返回元信息与伴学接入标识（appId/knowledgeId），"
+            + "不返回教材正文或用户隐私；可选返回课时列表与指定课时。")
     @GetMapping("/modules/check")
     public Result<Map<String, Object>> modules(
-            @RequestParam("bookId") String bookId,
-            @RequestParam(value = "includeLessons", defaultValue = "false") boolean includeLessons,
-            @RequestParam(value = "lessonId", required = false) String lessonId) {
+            @Parameter(description = "教材 ID", required = true) @RequestParam("bookId") String bookId,
+            @Parameter(description = "是否返回课时列表") @RequestParam(value = "includeLessons", defaultValue = "false") boolean includeLessons,
+            @Parameter(description = "指定课时 ID，可选") @RequestParam(value = "lessonId", required = false) String lessonId) {
         if (!BOOK_ID_RE.matcher(bookId).matches()) {
             return Result.error("非法的教材 ID");
         }
@@ -315,8 +329,11 @@ public class TextbookContentController {
      * 消费端批量查询多本教材的书籍级 AI 模块上线摘要（书架页批量检查用，上限 100 本）。
      */
     @IgnoreAuth
+    @Operation(summary = "批量查询教材 AI 模块摘要", description = "消费端书架页批量检查用，单次最多 100 本，bookIds 为逗号分隔。")
     @GetMapping("/modules/batch")
-    public Result<Map<String, Map<String, Object>>> modulesBatch(@RequestParam("bookIds") String bookIds) {
+    public Result<Map<String, Map<String, Object>>> modulesBatch(
+            @Parameter(description = "逗号分隔的教材 ID，单次最多 100 个", required = true)
+            @RequestParam("bookIds") String bookIds) {
         if (bookIds == null || bookIds.isBlank()) {
             return Result.error("bookIds 不能为空");
         }
@@ -408,6 +425,7 @@ public class TextbookContentController {
     }
 
     /** 管理员单独更新某本教材的 AI 资源模块上线开关 */
+    @Operation(summary = "保存教材 AI 模块开关", description = "管理员单独更新某本教材的 AI 资源模块上线开关；仅管理员可调用。")
     @PutMapping("/modules")
     public Result<Map<String, Object>> saveModules(@RequestBody Map<String, Object> body) {
         TextbookPgClient.Actor actor = pg.currentActor();
@@ -441,8 +459,10 @@ public class TextbookContentController {
     }
 
     /** 获取某本书各类型已存在的文档 ID 列表 */
+    @Operation(summary = "查询内容清单", description = "返回某本教材五类衍生内容已存在的文档 ID 列表。")
     @GetMapping("/manifest")
-    public Result<Map<String, List<String>>> manifest(@RequestParam("bookId") String bookId) {
+    public Result<Map<String, List<String>>> manifest(
+            @Parameter(description = "教材 ID", required = true) @RequestParam("bookId") String bookId) {
         if (!BOOK_ID_RE.matcher(bookId).matches()) return Result.error("非法的教材 ID");
         try {
             Map<String, List<String>> out = pg.withConnection(conn -> {
@@ -473,9 +493,12 @@ public class TextbookContentController {
     }
 
     /** 列出某本书某类型的全部文档 */
+    @Operation(summary = "查询内容文档列表", description = "列出某本教材某类型下的全部文档，只返回元信息与正文长度，不含正文。")
     @GetMapping("/files")
-    public Result<List<Map<String, Object>>> files(@RequestParam("bookId") String bookId,
-                                                   @RequestParam("type") String type) {
+    public Result<List<Map<String, Object>>> files(
+            @Parameter(description = "教材 ID", required = true) @RequestParam("bookId") String bookId,
+            @Parameter(description = "内容类型：kp / ideology / card / unitGraph / podcast", required = true)
+            @RequestParam("type") String type) {
         String err = validateBookAndType(bookId, type);
         if (err != null) return Result.error(err);
         try {
@@ -512,10 +535,13 @@ public class TextbookContentController {
     }
 
     /** 读取单份文档正文 */
+    @Operation(summary = "读取内容文档正文", description = "按 bookId + type + id 读取单份文档正文与当前版本号 rev。")
     @GetMapping("/file")
-    public Result<Map<String, Object>> file(@RequestParam("bookId") String bookId,
-                                            @RequestParam("type") String type,
-                                            @RequestParam("id") String id) {
+    public Result<Map<String, Object>> file(
+            @Parameter(description = "教材 ID", required = true) @RequestParam("bookId") String bookId,
+            @Parameter(description = "内容类型：kp / ideology / card / unitGraph / podcast", required = true)
+            @RequestParam("type") String type,
+            @Parameter(description = "文档 ID", required = true) @RequestParam("id") String id) {
         String err = validateBookTypeId(bookId, type, id);
         if (err != null) return Result.error(err);
         try {
@@ -529,6 +555,8 @@ public class TextbookContentController {
     }
 
     /** 保存单份文档（乐观锁 rev 校验 + 自动归档历史版本） */
+    @Operation(summary = "保存内容文档", description = "保存单份文档，按 rev 做乐观锁校验并自动归档历史版本；"
+            + "rev 不一致且未 force 时返回 409 与当前内容，供前端对比。")
     @PutMapping("/file")
     public Result<Map<String, Object>> saveFile(@RequestBody Map<String, Object> body) {
         String bookId = str(body.get("bookId"));
@@ -564,6 +592,8 @@ public class TextbookContentController {
     }
 
     /** 管理员批量导入（支持前端解压 zip 后批量提交） */
+    @Operation(summary = "批量导入内容文档", description = "管理员批量导入，支持前端解压 zip 后批量提交，单次最多 2000 个文件；"
+            + "逐条返回成功与失败明细。仅管理员可调用。")
     @PostMapping("/batch")
     @SuppressWarnings("unchecked")
     public Result<Map<String, Object>> batch(@RequestBody Map<String, Object> body) {
@@ -615,10 +645,13 @@ public class TextbookContentController {
     }
 
     /** 逻辑删除单份文档 */
+    @Operation(summary = "删除内容文档", description = "逻辑删除单份文档，删除前自动归档当前版本；仅管理员可调用。")
     @DeleteMapping("/file")
-    public Result<Map<String, Object>> deleteFile(@RequestParam("bookId") String bookId,
-                                                  @RequestParam("type") String type,
-                                                  @RequestParam("id") String id) {
+    public Result<Map<String, Object>> deleteFile(
+            @Parameter(description = "教材 ID", required = true) @RequestParam("bookId") String bookId,
+            @Parameter(description = "内容类型：kp / ideology / card / unitGraph / podcast", required = true)
+            @RequestParam("type") String type,
+            @Parameter(description = "文档 ID", required = true) @RequestParam("id") String id) {
         TextbookPgClient.Actor actor = pg.currentActor();
         if (!actor.admin()) return Result.error(403, "仅管理员可删除文档");
         String err = validateBookTypeId(bookId, type, id);
@@ -649,10 +682,13 @@ public class TextbookContentController {
     }
 
     /** 查询历史版本列表 */
+    @Operation(summary = "查询历史版本列表", description = "按版本号倒序返回最近 100 个历史版本，只含元信息与正文长度。")
     @GetMapping("/versions")
-    public Result<List<Map<String, Object>>> versions(@RequestParam("bookId") String bookId,
-                                                      @RequestParam("type") String type,
-                                                      @RequestParam("id") String id) {
+    public Result<List<Map<String, Object>>> versions(
+            @Parameter(description = "教材 ID", required = true) @RequestParam("bookId") String bookId,
+            @Parameter(description = "内容类型：kp / ideology / card / unitGraph / podcast", required = true)
+            @RequestParam("type") String type,
+            @Parameter(description = "文档 ID", required = true) @RequestParam("id") String id) {
         String err = validateBookTypeId(bookId, type, id);
         if (err != null) return Result.error(err);
         try {
@@ -690,11 +726,14 @@ public class TextbookContentController {
     }
 
     /** 读取指定历史版本正文 */
+    @Operation(summary = "读取历史版本正文", description = "读取指定 rev 的历史版本正文与修改人信息。")
     @GetMapping("/version")
-    public Result<Map<String, Object>> version(@RequestParam("bookId") String bookId,
-                                               @RequestParam("type") String type,
-                                               @RequestParam("id") String id,
-                                               @RequestParam("rev") long rev) {
+    public Result<Map<String, Object>> version(
+            @Parameter(description = "教材 ID", required = true) @RequestParam("bookId") String bookId,
+            @Parameter(description = "内容类型：kp / ideology / card / unitGraph / podcast", required = true)
+            @RequestParam("type") String type,
+            @Parameter(description = "文档 ID", required = true) @RequestParam("id") String id,
+            @Parameter(description = "目标版本号", required = true) @RequestParam("rev") long rev) {
         String err = validateBookTypeId(bookId, type, id);
         if (err != null) return Result.error(err);
         try {
@@ -728,6 +767,7 @@ public class TextbookContentController {
     }
 
     /** 回滚到指定历史版本（作为新版本写入，回滚本身也可再撤销） */
+    @Operation(summary = "回滚到历史版本", description = "回滚到指定历史版本，回滚结果作为新版本写入，因此回滚本身也可再撤销。")
     @PostMapping("/rollback")
     public Result<Map<String, Object>> rollback(@RequestBody Map<String, Object> body) {
         String bookId = str(body.get("bookId"));
