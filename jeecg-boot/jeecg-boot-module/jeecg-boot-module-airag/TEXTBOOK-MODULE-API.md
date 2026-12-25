@@ -10,6 +10,8 @@
 
 - `TextbookContentController`（接口路由、参数校验、鉴权边界）
 - `TextbookModuleService`（上线判定规则、7 类模块聚合、伴学应用关联、课时级分布、`meta_json.enabledModules` 持久化）
+- `TextbookResourceService`（消费端 7 类 AI 模块资源统一只读加载、开关门禁、播客 OSS 地址与逐字稿拼装）
+- `PortalLoginVerifier`（外部电子书平台 RS256 学习凭证 JWT 验签与购书/试读权限校验）
 - `TextbookPortal.api.ts` / `TextbookContentAdmin.vue` / `bookDataLoader.ts`（前端调用与管理端配置）
 
 ---
@@ -54,8 +56,10 @@ online = (bookEnabled === true) && (hasData === true) && (switchEnabled === true
 | --- | --- | --- | --- | --- |
 | 单本教材上线状态查询 | `GET` | `/airag/textbook/content/modules/check` | 免登录（`@IgnoreAuth`） | 查询单本教材已上线的 AI 模块、伴学应用 `appId/knowledgeId`，可选返回全书课时级或指定课时的上线模块 |
 | 批量教材上线状态查询 | `GET` | `/airag/textbook/content/modules/batch` | 免登录（`@IgnoreAuth`） | 书架页一次性批量查询多本教材的书籍级上线状态（单次上限 100 本，无 N+1 查询） |
+| 单个 AI 模块资源内容获取 | `GET` | `/airag/textbook/content/resource` | 免 Jeecg 登录（`@IgnoreAuth`）+ **校验学习凭证 JWT**（`Authorization: Bearer <study_jwt>`） | 按标准模块编码统一读取 7 类 AI 模块的实际资源内容（卡片 JSON、知识点/思政 Markdown、播客音频与台词、全书/单元图谱、伴学接入配置），严格受教材启用与模块开关控制 |
 
-> 这两个接口**仅返回**模块上线元信息及伴学接入标识（`appId` / `knowledgeId` / `importId`），不返回教材正文、提示词或任何用户隐私数据。
+> 前两个状态查询接口**仅返回**模块上线元信息及伴学接入标识（`appId` / `knowledgeId` / `importId`），不返回正文内容；
+> 实际资源内容统一通过 `/resource` 获取，并使用与 `POST /airag/textbook/chat` 完全一致的外部电子书平台 RS256 学习凭证鉴权。
 
 ### 1.2 管理端接口（后台配置与展示）
 
@@ -74,10 +78,11 @@ online = (bookEnabled === true) && (hasData === true) && (switchEnabled === true
 
 ### 2.1 请求头
 
-| Header | 消费端接口 | 管理端接口 | 说明 |
-| --- | --- | --- | --- |
-| `Content-Type` | `GET` 无需 | `application/json` | `PUT` 请求体使用 UTF-8 JSON |
-| `X-Access-Token` | 不需要 | **必填** | 平台登录 Token；管理端缺失返回 HTTP `401`，非管理员返回业务 `code 403` |
+| Header | 消费端状态查询（`/modules/check`、`/modules/batch`） | 消费端资源内容（`/resource`） | 管理端接口 | 说明 |
+| --- | --- | --- | --- | --- |
+| `Content-Type` | `GET` 无需 | `GET` 无需 | `application/json` | `PUT` 请求体使用 UTF-8 JSON |
+| `Authorization` | 不需要 | **必填**（`Bearer <study_jwt>`） | 不需要 | 外部电子书平台签发的 RS256 学习凭证（与 `POST /airag/textbook/chat` 共用同一套 `FM_STUDY_RSA_PUBLIC_JWK` 公钥） |
+| `X-Access-Token` | 不需要 | 不需要 | **必填** | 平台登录 Token；管理端缺失返回 HTTP `401`，非管理员返回业务 `code 403` |
 
 ### 2.2 统一响应包装
 
@@ -357,6 +362,100 @@ curl "{BASE_URL}/airag/textbook/content/modules/check?bookId=8753330031725715456
 
 ---
 
+### 3.3 获取指定 AI 模块的资源内容（学习凭证鉴权）
+
+`GET {BASE_URL}/airag/textbook/content/resource`
+
+#### 鉴权规则（与 `POST /airag/textbook/chat` 一致）
+
+1. 请求头必须携带 `Authorization: Bearer <study_jwt>`（仅允许单条 `Authorization` 头）。
+2. 服务端使用本地环境变量 `FM_STUDY_RSA_PUBLIC_JWK` 配置的 RS256 公钥验签，校验 `type="study"`、`iss`（`EDU-*`）、`sub`、`nbf`、`exp`、`textbookId`。
+3. 校验权限字段：`purchased === true || freeTrial === true`，否则返回 HTTP `403`。
+4. **单书隔离**：若传了 `bookId`，必须与 JWT 中的 `textbookId` 完全一致，否则返回 HTTP `403`（防跨书越权）；若省略 `bookId`，默认自动取 JWT 中的 `textbookId`。
+5. **模块开关门禁**：鉴权通过后，继续校验 `textbook_books.enabled === true` 且目标 `module` 开关已打开，否则拒绝返回（业务 `code: 403`）。
+
+#### Query 参数
+
+| 参数 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `module` | `string` | **是** | 标准 AI 模块编码（见第 0.2 节，7 选 1） |
+| `bookId` | `string` | 否 | 教材 ID；省略时自动取 JWT 中的 `textbookId`；传入时必须与 JWT `textbookId` 一致 |
+| `lessonId` | `string` | 按模块决定 | `knowledge-cards` / `knowledge-points` / `ideological` **必填**；`podcast` / `knowledge-graph` / `unit-graph` **可选**（用于按课时筛选或自动反查所属单元） |
+| `unitId` | `string` | 否 | `unit-graph` 指定读取某个单元图谱；`knowledge-graph` 按单元筛选子图 |
+| `podcastId` | `string` | 否 | `podcast` 指定读取某集播客（匹配 `podcasts_json[].id`） |
+
+#### 各模块请求示例与返回格式
+
+| `module` | 典型请求参数 | 返回 `format` | 核心返回字段 |
+| --- | --- | --- | --- |
+| `knowledge-cards` | `module=knowledge-cards&lessonId={lessonId}` | `"json"` | `lessonId`, `rev`, `updatedAt`, `data`（已解析的卡片 JSON 对象） |
+| `knowledge-points` | `module=knowledge-points&lessonId={lessonId}` | `"markdown"` | `lessonId`, `rev`, `updatedAt`, `content`（Markdown 文本） |
+| `ideological` | `module=ideological&lessonId={lessonId}` | `"markdown"` | `lessonId`, `rev`, `updatedAt`, `content`（Markdown 文本） |
+| `podcast` | `module=podcast`（或加 `&lessonId=...` / `&podcastId=...`） | `"podcast"` | `total`, `episodes[]`（保留原字段并补齐 `audioOssUrl` / `coverOssUrl` / `srtOssUrl` 绝对地址，以及关联的 `transcript` 逐字稿 JSON 与 `transcriptRev`） |
+| `knowledge-graph` | `module=knowledge-graph`（可选 `&lessonId=...` 或 `&unitId=...`） | `"graph"` | `scope`（`book`/`unit`/`lesson`）, `docVersion`, `updatedAt`, `metadata`, `entityCount`, `relationCount`, `entities[]`, `relations[]` |
+| `unit-graph` | `module=unit-graph&unitId={unitId}` 或 `&lessonId={lessonId}`（均不传则返回全书单元列表） | `"json"` 或 `"json-list"` | 单单元：`unitId`, `rev`, `updatedAt`, `data`；全书：`total`, `items[]` |
+| `self-learning` | `module=self-learning` | `"chat-app"` | `chatApp`（`appId/appName/knowledgeId/importId`）及 `endpoints`（问答/会话/溯源接口路径清单） |
+
+#### 请求示例
+
+```bash
+# 1. 获取某课时的知识卡片（JSON）
+curl -X GET \
+  "{BASE_URL}/airag/textbook/content/resource?module=knowledge-cards&bookId=8753330031725715456&lessonId=7989338958046234896" \
+  -H "Authorization: Bearer <study_jwt>"
+
+# 2. 获取某课时的核心知识点（Markdown）
+curl -X GET \
+  "{BASE_URL}/airag/textbook/content/resource?module=knowledge-points&lessonId=7989338958046234896" \
+  -H "Authorization: Bearer <study_jwt>"
+
+# 3. 获取某课时的 AI 播客（含 OSS 音频/字幕地址与逐字稿）
+curl -X GET \
+  "{BASE_URL}/airag/textbook/content/resource?module=podcast&lessonId=7989338958046234896" \
+  -H "Authorization: Bearer <study_jwt>"
+
+# 4. 获取全书知识图谱（或传 lessonId 仅取当前课时子图）
+curl -X GET \
+  "{BASE_URL}/airag/textbook/content/resource?module=knowledge-graph" \
+  -H "Authorization: Bearer <study_jwt>"
+```
+
+#### 返回示例（以 `podcast` 为例）
+
+```json
+{
+  "success": true,
+  "code": 200,
+  "message": "",
+  "result": {
+    "bookId": "8753330031725715456",
+    "title": "示例教材名称",
+    "module": "podcast",
+    "format": "podcast",
+    "lessonId": "7989338958046234896",
+    "total": 1,
+    "episodes": [
+      {
+        "id": "1",
+        "lessonid": "7989338958046234896",
+        "title": "第一讲播客标题",
+        "audioUrl": "src/config/bookData/8753330031725715456/podcast/1/ep01.mp3",
+        "audioOssUrl": "https://fm-ai-book-aisource-review.oss-cn-shenzhen.aliyuncs.com/bookData/8753330031725715456/podcast/1/ep01.mp3",
+        "srtfile": "src/config/bookData/8753330031725715456/podcast/1/ep01.srt",
+        "srtOssUrl": "https://fm-ai-book-aisource-review.oss-cn-shenzhen.aliyuncs.com/bookData/8753330031725715456/podcast/1/ep01.srt",
+        "transcriptRev": 2,
+        "transcript": {}
+      }
+    ]
+  },
+  "timestamp": 1798081117690
+}
+```
+
+> 播客 OSS 根地址可通过后端配置 `jeecg.textbook.podcast-oss-base` 覆盖（默认指向当前公开读 OSS 桶）。消费端播放音频和加载 SRT 字幕时直接使用 `audioOssUrl` / `coverOssUrl` / `srtOssUrl` 即可。
+
+---
+
 ## 4. 外部电子书平台典型接入动线
 
 1. **书架页展示 AI 徽标**：
@@ -367,8 +466,15 @@ curl "{BASE_URL}/airag/textbook/content/modules/check?bookId=8753330031725715456
    - 切换当前阅读课时 `currentLessonId` 时：
      - 书籍级模块（`self-learning`）：看 `result.onlineModules.includes('self-learning')`；
      - 课时级模块：看 `(result.lessons[currentLessonId] || []).includes(code)`。
-3. **打开「AI伴学问答」**：
-   当 `result.chatApp` 非空时，取 `chatApp.appId` 与 `chatApp.knowledgeId`，串联教材问答接口（详见仓库 `jeecg-boot/TEXTBOOK_IMPORT.md`）：
+3. **点击某个 AI 模块拉取资源内容**：
+   携带当前教材的学习凭证 `Authorization: Bearer <study_jwt>`，调用 `GET /airag/textbook/content/resource?module={code}&bookId={bookId}&lessonId={currentLessonId}`：
+   - `knowledge-cards` → 渲染 `result.data` 卡片 JSON；
+   - `knowledge-points` / `ideological` → 渲染 `result.content` Markdown；
+   - `podcast` → 播放 `result.episodes[i].audioOssUrl`、加载 `srtOssUrl` 与 `transcript`；
+   - `knowledge-graph` → 渲染 `result.entities` 与 `result.relations`；
+   - `unit-graph` → 渲染 `result.data`（传 `lessonId` 自动反查所属单元）或 `result.items`。
+4. **打开「AI伴学问答」**：
+   当 `result.chatApp` 非空时，取 `chatApp.appId` 与 `chatApp.knowledgeId`，携带同一份 `Authorization: Bearer <study_jwt>` 串联教材问答接口（详见仓库 `jeecg-boot/TEXTBOOK_IMPORT.md`）：
    - 对话流式接口：`POST /airag/textbook/chat`
    - 会话历史接口：`POST /airag/textbook/session/open`、`GET /airag/textbook/session/history`、`GET /airag/textbook/session/list`、`POST /airag/textbook/session/delete`
    - 原文溯源接口：`GET /airag/textbook/chunk`
@@ -416,6 +522,10 @@ curl "{BASE_URL}/airag/textbook/content/modules/check?bookId=8753330031725715456
 
 | 现象 / 报错 | 原因 | 处理方式 |
 | --- | --- | --- |
+| `GET /resource` 返回 HTTP `503`（`学习凭证验签公钥未配置`） | 服务端未配置 `FM_STUDY_RSA_PUBLIC_JWK` 或公钥格式不合法 | 在部署环境变量中配置正确的 RS256 JWK 公钥（与 `/airag/textbook/chat` 共用） |
+| `GET /resource` 返回 HTTP `401`（`未提供有效的学习凭证`） | 缺失 `Authorization: Bearer <study_jwt>`、签名无效或已过期 | 电子书平台重新签发有效的学习凭证 JWT |
+| `GET /resource` 返回 HTTP `403`（`无该教材学习权限` / `教材不匹配`） | 凭证中 `purchased` 与 `freeTrial` 均为 `false`，或请求的 `bookId` 与 JWT 中 `textbookId` 不一致 | 使用当前教材且已购/试读状态的凭证请求 |
+| `GET /resource` 返回业务 `code: 403`（`未开启此 AI 模块` / `该教材未启用`） | 管理端已关闭该教材或该 AI 模块开关 | 在「教材内容管理 → AI模块开关」中确认已启用 |
 | `PUT /modules` 返回 HTTP `401`（`token为空!`） | 未带 `X-Access-Token` 或登录过期 | 管理员登录后携带有效 Token 调用 |
 | `PUT /modules` 返回 `code: 403` | 当前登录账号不是管理员 | 使用管理员账号操作 |
 | `不支持的 AI 模块编码：xxx` | `enabledModules` 中传入了非标准编码 | 仅使用第 0.2 节列出的 7 个标准编码 |

@@ -2,9 +2,12 @@ package org.jeecg.modules.airag.textbook.content;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import lombok.extern.slf4j.Slf4j;
 import org.jeecg.common.api.vo.Result;
 import org.jeecg.config.shiro.IgnoreAuth;
+import org.jeecg.modules.airag.textbook.PortalLoginVerifier;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.*;
 
@@ -39,6 +42,12 @@ public class TextbookContentController {
 
     @Autowired
     private TextbookModuleService moduleService;
+
+    @Autowired
+    private TextbookResourceService resourceService;
+
+    @Autowired
+    private PortalLoginVerifier portalLoginVerifier;
 
     @IgnoreAuth
     @GetMapping("/health")
@@ -334,6 +343,67 @@ public class TextbookContentController {
         } catch (Exception e) {
             log.error("批量查询教材 AI 模块失败", e);
             return Result.error("批量查询教材 AI 模块失败：" + e.getMessage());
+        }
+    }
+
+    /**
+     * 消费端统一只读资源获取接口（供外部电子书平台调用，校验学习凭证 JWT）。
+     *
+     * <p>鉴权规则与 {@code POST /airag/textbook/chat} 保持一致：
+     * 跳过 Jeecg 后台登录态，独立校验请求头 {@code Authorization: Bearer <study_jwt>} 中的
+     * RS256 学习凭证（含教材归属与 purchased/freeTrial 权限），并严格校验教材启用与模块上线开关。</p>
+     */
+    @IgnoreAuth
+    @GetMapping("/resource")
+    public Result<Map<String, Object>> resource(
+            @RequestParam("module") String module,
+            @RequestParam(value = "bookId", required = false) String bookId,
+            @RequestParam(value = "lessonId", required = false) String lessonId,
+            @RequestParam(value = "unitId", required = false) String unitId,
+            @RequestParam(value = "podcastId", required = false) String podcastId,
+            HttpServletRequest request,
+            HttpServletResponse response) {
+        if (!portalLoginVerifier.configured()) {
+            response.setStatus(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
+            return Result.error(HttpServletResponse.SC_SERVICE_UNAVAILABLE, "学习凭证验签公钥未配置");
+        }
+        var verified = portalLoginVerifier.verify(request);
+        if (verified.isEmpty()) {
+            response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+            return Result.error(HttpServletResponse.SC_UNAUTHORIZED, "未提供有效的学习凭证");
+        }
+        var study = verified.get();
+        if (!study.allowed()) {
+            response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+            return Result.error(HttpServletResponse.SC_FORBIDDEN, "当前账号无该教材学习权限");
+        }
+        String requestedBookId = bookId == null ? "" : bookId.trim();
+        String targetBookId = requestedBookId.isEmpty() ? study.textbookId() : requestedBookId;
+        if (!BOOK_ID_RE.matcher(targetBookId).matches()) {
+            return Result.error(400, "非法的教材 ID");
+        }
+        if (!targetBookId.equals(study.textbookId())) {
+            response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+            return Result.error(HttpServletResponse.SC_FORBIDDEN, "学习凭证与请求的教材不匹配");
+        }
+        if (lessonId != null && !lessonId.isBlank() && !DOC_ID_RE.matcher(lessonId.trim()).matches()) {
+            return Result.error(400, "非法的课时 ID");
+        }
+        if (unitId != null && !unitId.isBlank() && !DOC_ID_RE.matcher(unitId.trim()).matches()) {
+            return Result.error(400, "非法的单元 ID");
+        }
+        if (podcastId != null && !podcastId.isBlank() && !DOC_ID_RE.matcher(podcastId.trim()).matches()) {
+            return Result.error(400, "非法的播客 ID");
+        }
+        try {
+            Map<String, Object> data = pg.withConnection(conn ->
+                    resourceService.loadResource(conn, targetBookId, module, lessonId, unitId, podcastId));
+            return Result.OK(data);
+        } catch (TextbookResourceService.ResourceException e) {
+            return Result.error(e.getCode(), e.getMessage());
+        } catch (Exception e) {
+            log.error("消费端读取教材 AI 资源失败, bookId={}, module={}", targetBookId, module, e);
+            return Result.error("读取教材 AI 资源失败：" + e.getMessage());
         }
     }
 

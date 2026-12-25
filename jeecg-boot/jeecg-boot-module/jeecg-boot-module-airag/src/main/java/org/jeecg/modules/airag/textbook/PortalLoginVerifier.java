@@ -20,12 +20,12 @@ import java.util.Optional;
 
 /** 只信任本地配置的学习凭证公钥，不根据请求中的密钥地址加载公钥。 */
 @Component
-class PortalLoginVerifier {
+public class PortalLoginVerifier {
     private final JWTVerifier verifier;
     private final String keyId;
-    record Study(String accountId, String textbookId, boolean allowed) {}
+    public record Study(String accountId, String textbookId, boolean allowed) {}
 
-    PortalLoginVerifier(@Value("${FM_STUDY_RSA_PUBLIC_JWK:}") String publicJwk) {
+    public PortalLoginVerifier(@Value("${FM_STUDY_RSA_PUBLIC_JWK:}") String publicJwk) {
         JWTVerifier configured = null;
         String kid = null;
         try {
@@ -47,11 +47,11 @@ class PortalLoginVerifier {
         keyId = kid;
     }
 
-    boolean configured() {
+    public boolean configured() {
         return verifier != null;
     }
 
-    Optional<Study> verify(HttpServletRequest request) {
+    public Optional<Study> verify(HttpServletRequest request) {
         var headers = request.getHeaders("Authorization");
         if (!configured() || !headers.hasMoreElements()) return Optional.empty();
         String jwt = headers.nextElement();
