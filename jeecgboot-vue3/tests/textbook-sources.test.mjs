@@ -65,6 +65,98 @@ function component(filename, api = {}, props = {}, globals = {}) {
   return { state, confirmations, messages, root: () => render(Vue.proxyRefs(state), []) };
 }
 
+test('仅传变量可发送并重试，空对象不能代替问题', async () => {
+  const requests = [];
+  const view = component('AiTextbookDebugPanel.vue', {
+    textbookChat: async (params) => { requests.push(JSON.parse(JSON.stringify(params))); },
+  }, { appId: 'app-1', knowledgeId: 'know-1', prompt: '${kp_list}' });
+  const state = view.state;
+  state.userId.value = 'user-1';
+  state.activeSession.value = { sessionId: 'session-1', userId: 'user-1', appId: 'app-1', knowledgeId: 'know-1' };
+  state.draft.value = '  ';
+  assert.equal(state.canAsk.value, false);
+  nodes(view.root(), 'a-textarea').find((n) => n.props['aria-label'] === 'kp_list').props['onUpdate:value']('A320');
+  const send = nodes(view.root(), 'a-button').find((n) => textOf(n) === '发送');
+  assert.equal(send.props.disabled, false);
+  await send.props.onClick();
+  assert.equal('question' in requests[0], false);
+  assert.deepEqual(requests[0].input, { biz_params: { kp_list: 'A320' } });
+  assert.ok(textOf(view.root()).includes('仅使用提示词变量'));
+  state.variableMode.value = 'json';
+  state.variableDraft.value = '{}';
+  assert.equal(state.canAsk.value, false);
+  await state.handleAsk();
+  assert.equal(requests.length, 1);
+  await state.handleRetryTurn(state.turns.value[0]);
+  assert.deepEqual(requests[1], requests[0]);
+  state.variableDraft.value = '{"other":null}';
+  assert.equal(state.canAsk.value, true);
+  await state.handleAsk();
+  assert.equal('question' in requests[2], false);
+  assert.deepEqual(requests[2].input, { biz_params: { other: null } });
+});
+
+test('默认表单去重并原样传递多行知识点，切换模式只发送当前草稿', async () => {
+  const requests = [];
+  const view = component('AiTextbookDebugPanel.vue', {
+    textbookChat: async (params) => { requests.push(JSON.parse(JSON.stringify(params))); },
+  }, { appId: 'app-1', knowledgeId: 'know-1', prompt: '${kp_list} ${年级2} ${kp_list} ${bad-key}' });
+  const state = view.state;
+  state.userId.value = 'user-1';
+  state.activeSession.value = { sessionId: 'session-1', userId: 'user-1', appId: 'app-1', knowledgeId: 'know-1' };
+  const fields = nodes(view.root(), 'a-textarea').filter((n) => n.props['aria-label']);
+  assert.deepEqual(fields.map((n) => n.props['aria-label']), ['kp_list', '年级2']);
+  const raw = 'KP1: 空客A320的研制背景与技术首创\n• 提问方向: 考察"首款数字电传操纵商用飞机"\nKP13: 座位布局"左二右三"（2+3）\n';
+  fields[0].props['onUpdate:value'](raw);
+  const switchMode = nodes(view.root(), 'a-radio-group')[0].props['onUpdate:value'];
+  switchMode('json');
+  state.variableDraft.value = '{"other":1}';
+  state.draft.value = '测试 JSON';
+  await state.handleAsk();
+  assert.deepEqual(requests[0].input, { biz_params: { other: 1 } });
+  switchMode('form');
+  state.draft.value = '出题';
+  await state.handleAsk();
+  assert.deepEqual(requests[1].input, { biz_params: { kp_list: raw } });
+  fields[0].props['onUpdate:value']('');
+  state.draft.value = '再试';
+  await state.handleAsk();
+  assert.equal('input' in requests[2], false);
+});
+
+test('调试面板校验变量，按百炼格式发送，重试复用原值，清空后不传', async () => {
+  const requests = [];
+  const view = component('AiTextbookDebugPanel.vue', {
+    textbookChat: async (params) => { requests.push(JSON.parse(JSON.stringify(params))); },
+  }, { appId: 'app-1', knowledgeId: 'know-1' });
+  const state = view.state;
+  state.userId.value = 'user-1';
+  state.activeSession.value = { sessionId: 'session-1', userId: 'user-1', appId: 'app-1', knowledgeId: 'know-1' };
+  nodes(view.root(), 'a-radio-group')[0].props['onUpdate:value']('json');
+  const field = nodes(view.root(), 'a-textarea').find((node) => node.props['aria-label'] === '提示词变量 JSON');
+  const fill = field.props['onUpdate:value'];
+  state.draft.value = '复习';
+  for (const invalid of ['{', '[]', 'null']) {
+    fill(invalid);
+    await state.handleAsk();
+    assert.equal(state.draft.value, '复习');
+    assert.equal(requests.length, 0);
+    assert.match(view.messages.at(-1), /JSON/);
+  }
+  const values = { kp_list: ['函数', '极限'], grade: '大一', count: 0, extra: null };
+  fill(JSON.stringify(values));
+  await state.handleAsk();
+  assert.deepEqual(requests[0].input, { biz_params: values });
+  assert.equal(state.turns.value[0].retryable, true);
+  fill('{"grade":"大二"}');
+  await state.handleRetryTurn(state.turns.value[0]);
+  assert.deepEqual(requests[1], requests[0]);
+  fill('');
+  state.draft.value = '继续';
+  await state.handleAsk();
+  assert.equal('input' in requests[2], false);
+});
+
 function nodes(node, type) {
   if (!node || typeof node !== 'object') return [];
   if (Array.isArray(node)) return node.flatMap((child) => nodes(child, type));

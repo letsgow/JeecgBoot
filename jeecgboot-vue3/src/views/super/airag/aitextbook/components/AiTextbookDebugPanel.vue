@@ -155,7 +155,7 @@
         <!-- 提问 -->
         <div class="turn-question">
           <div class="turn-role">我</div>
-          <div class="turn-bubble">{{ turn.question }}</div>
+          <div class="turn-bubble">{{ turn.question || '仅使用提示词变量' }}</div>
         </div>
 
         <!-- 意图分类：仅作路由提示，原始对象展示 -->
@@ -394,11 +394,46 @@
         <span v-else-if="selectedKnowledgeNotTextbook" class="warn">（该知识库不是教材知识库类型）</span>
       </div>
       <div class="input-tip-sub">仅用于本次调试，不修改 Agent 配置。切换知识库或 Agent 后，请新建会话。</div>
+      <details class="prompt-vars input-tip-sub">
+        <summary>提示词变量 · {{ hasVariables ? '已填写' : '选填' }}</summary>
+        <a-radio-group v-model:value="variableMode" size="small" :disabled="pendingBusy" aria-label="变量输入方式">
+          <a-radio-button value="form">表单</a-radio-button>
+          <a-radio-button value="json">JSON</a-radio-button>
+        </a-radio-group>
+        <span> 仅发送当前模式的内容，清空后不传。</span>
+        <div v-if="variableMode === 'form'" class="variable-fields">
+          <div v-if="!variableNames.length">在应用提示词中添加 ${kp_list} 等变量，再保存配置。</div>
+          <div v-else>直接粘贴多行原文，无需转义。修改提示词后请先保存配置。</div>
+          <label v-for="name in variableNames" :key="name">
+            {{ name }}
+            <a-textarea
+              :aria-label="name"
+              :value="formValues.get(name) || ''"
+              :rows="3"
+              :disabled="pendingBusy"
+              allow-clear
+              placeholder="粘贴变量原文"
+              @update:value="formValues.set(name, $event)"
+            />
+          </label>
+        </div>
+        <template v-else>
+        <div>只填 biz_params 的 JSON 对象。</div>
+        <a-textarea
+          v-model:value="variableDraft"
+          aria-label="提示词变量 JSON"
+          :rows="3"
+          allow-clear
+          :disabled="pendingBusy"
+          placeholder='{"kp_list": ["函数", "极限"]}'
+        />
+        </template>
+      </details>
       <div class="input-row">
         <a-textarea
           v-model:value="draft"
           :rows="2"
-          placeholder="输入问题，Enter 发送，Shift+Enter 换行"
+          :placeholder="hasVariables ? '已提供提示词变量，问题可留空' : '输入问题，Enter 发送，Shift+Enter 换行'"
           :disabled="!sessionReady || pendingBusy"
           @press-enter="handleEnter"
         />
@@ -473,6 +508,8 @@
     /** 是否收到过 done：没收到就不能算成功 */
     doneReceived: boolean;
     requestId: string;
+    /** 重试必须复用原请求的变量，而不是当前编辑框里的值。 */
+    bizParams?: Record<string, unknown>;
     createTime: string;
   }
 
@@ -483,7 +520,8 @@
     appId: string;
   }
 
-  const props = withDefaults(defineProps<{ appId?: string; knowledgeId?: string }>(), {
+  const props = withDefaults(defineProps<{ appId?: string; knowledgeId?: string; prompt?: string }>(), {
+    prompt: '',
     appId: '',
     knowledgeId: '',
   });
@@ -522,6 +560,34 @@
   // ==================== 问答与历史 ====================
 
   const draft = ref('');
+  const variableMode = ref<'form' | 'json'>('form');
+  const formValues = reactive(new Map<string, string>());
+  // 与 TextbookPromptBuilder 的占位符语法一致，重复变量只填写一次。
+  const variableNames = computed(() => [...new Set(Array.from((props.prompt || '').matchAll(/\$\{([\p{L}_][\p{L}0-9_]*)\}/gu), (m) => m[1]))]);
+  const filledNames = computed(() => variableNames.value.filter((name) => formValues.get(name)));
+  const variableDraft = ref('');
+  const variables = computed<{ params?: Record<string, unknown>; error?: string }>(() => {
+    if (variableMode.value === 'form') {
+      return { params: Object.fromEntries(filledNames.value.map((name) => [name, formValues.get(name)])) };
+    }
+    if (!variableDraft.value.trim()) return {};
+    try {
+      const parsed = JSON.parse(variableDraft.value);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return { error: '提示词变量应为 JSON 对象，例如 {"kp_list":["函数"]}' };
+      }
+      return { params: parsed };
+    } catch {
+      return { error: '提示词变量不是有效的 JSON，请检查双引号和逗号' };
+    }
+  });
+  const hasVariables = computed(() => Object.keys(variables.value.params ?? {}).length > 0);
+  watch([() => props.appId, () => activeSession.value?.sessionId], ([appId], [previousAppId, previousSessionId]) => {
+    if (previousSessionId || appId !== previousAppId) {
+      variableDraft.value = '';
+      formValues.clear();
+    }
+  });
   const turns = ref<DebugTurn[]>([]);
   const answerCitations = computed(() => Object.fromEntries(turns.value.map((turn) => [turn.rowKey, collectTurnCitations(turn)])));
   /** 正在接收回答流：流中禁止切换会话、删除、切知识库 */
@@ -587,7 +653,7 @@
   const ownsActiveSession = computed(() => activeSession.value?.appId === props.appId && activeSession.value?.userId === userId.value.trim());
   const canRefreshHistory = computed(() => ownsActiveSession.value && !pendingBusy.value);
   const canLoadEarlier = computed(() => canRefreshHistory.value && historyHasMore.value);
-  const canAsk = computed(() => !!draft.value.trim() && sessionReady.value && !pendingBusy.value);
+  const canAsk = computed(() => (!!draft.value.trim() || hasVariables.value) && sessionReady.value && !pendingBusy.value);
   /** 知识库被手动切走时，提供一键切回会话绑定知识库的入口 */
   const canRestoreSessionBinding = computed(
     () => !!activeSession.value && activeSession.value.appId === props.appId && activeSession.value.knowledgeId !== selectedKnowledgeId.value
@@ -1328,9 +1394,14 @@
       return;
     }
     const question = draft.value.trim();
-    if (!question) return;
+    if (variables.value.error) {
+      createMessage.warning(variables.value.error);
+      return;
+    }
+    if (!question && !hasVariables.value) return;
+    const bizParams = hasVariables.value ? variables.value.params : undefined;
     draft.value = '';
-    await submitTurn(question, buildUUID());
+    await submitTurn(question, buildUUID(), bizParams);
   }
 
   /** 重试复用 requestId，但仍核对原会话及配置变更提示。 */
@@ -1357,7 +1428,7 @@
       return;
     }
     resetTurnForRetry(turn);
-    await submitTurn(turn.question, turn.requestId, turn);
+    await submitTurn(turn.question, turn.requestId, turn.bizParams, turn);
   }
 
   /** 重试前把本地状态恢复成“正在生成”，requestId 保持不变 */
@@ -1377,12 +1448,13 @@
   }
 
   /** streaming 在首次 await 前置位，避免双击或 Enter 重入。 */
-  async function submitTurn(question: string, requestId: string, turn?: DebugTurn) {
+  async function submitTurn(question: string, requestId: string, bizParams?: Record<string, unknown>, turn?: DebugTurn) {
     const session = activeSession.value;
     if (!session || pendingBusy.value || sessionWarning.value || (turn && turn.sessionId !== session.sessionId)) return;
     const scope = currentScope();
     const currentTurn = turn || createTurn(question, requestId, session.sessionId);
     if (!turn) {
+      currentTurn.bizParams = bizParams;
       turns.value.push(currentTurn);
     }
     streaming.value = true;
@@ -1394,8 +1466,9 @@
         userId: session.userId,
         appId: session.appId,
         knowledgeId: session.knowledgeId,
-        question,
+        ...(question && { question }),
         requestId,
+        ...(bizParams && { input: { biz_params: bizParams } }),
       });
       // 迟到拿到的流：身份 / 会话已经变了，取消连接而不是继续读
       if (!isScopeAlive(scope) || activeSession.value?.sessionId !== session.sessionId) {
@@ -2444,6 +2517,20 @@
     font-size: 12px;
     color: #647286;
     margin-bottom: 8px;
+  }
+
+  .variable-fields {
+    max-height: min(24vh, 210px);
+    overflow-y: auto;
+    overflow-wrap: anywhere;
+    label { display: block; margin-top: 4px; }
+  }
+
+  .prompt-vars summary {
+    cursor: pointer;
+    color: var(--j-global-primary-color, #1677ff);
+    font-weight: 500;
+    line-height: 24px;
   }
 
   .input-row {

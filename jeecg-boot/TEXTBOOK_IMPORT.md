@@ -131,10 +131,21 @@ HTTP 暂存接口的 `uploadGraph/list/clear/build` 支持可选 `textbookId`。
 
 ```
 POST /airag/textbook/chat
+Authorization: Bearer <学习令牌>
 Content-Type: application/json
 
 {"userId":"business-user-001","requestId":"question-001","question":"孤僻的定义是什么","knowledgeId":"2110277173271003137","appId":"2110623607551897602","sectionId":"可选"}
 ```
+
+两个接口均可在请求体顶层增加 `input`，按百炼的 `input.biz_params` 传本轮变量。只要该对象有键（值可以为空，也不要求模板引用），就可以省略 `question`，或传 `null`、空串、纯空白。没有问题且没有变量键时返回 SSE 错误 `40001`，不开启轮次。仅传变量时跳过意图分类，不发 `intent` 事件；末条用户消息为空文本，不补任务句。历史接口返回 `question: ""`，调试界面和后续对话的历史上下文用「仅使用提示词变量」标记这一轮，保留回答，不回填变量。
+
+例如，应用提示词写 `本轮关注：${kp_list}`，请求中加入以下字段后，模型收到 `本轮关注：["函数","极限"]`：
+
+```json
+{"input":{"biz_params":{"kp_list":["函数","极限"]}}}
+```
+
+变量名以字母（含中文）或下划线开头，后续可含数字，区分大小写。仅替换应用提示词中的占位符，不递归展开。字符串原样插入，其他非空值转为 JSON，缺失或 `null` 替换为空串。客户端值不可信，不用于权限判断。变量不跨轮继承；更改变量重新提问请使用新 `requestId`，原请求重放不会重新生成。
 
 首次提问可直接调用 `/chat`：`sessionId` 省略、`null`、空串或纯空白时，服务端生成新 ID，在同一事务内创建会话并保存首轮问题。事务提交后、模型生成前，先发送 `session` 事件，例如：
 

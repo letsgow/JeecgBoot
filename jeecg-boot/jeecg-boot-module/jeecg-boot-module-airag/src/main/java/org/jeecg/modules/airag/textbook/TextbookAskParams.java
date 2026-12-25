@@ -1,7 +1,10 @@
 package org.jeecg.modules.airag.textbook;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
+
+import java.util.Map;
 
 /**
  * 教材问答入参。
@@ -20,9 +23,22 @@ public class TextbookAskParams {
     /** 同一次提交的稳定 ID；幂等重试须复用 sessionId 与 requestId，省略时由服务端生成。 */
     @Schema(description = "本轮请求 ID，会话内幂等键；重试同一轮问答须复用同一组 sessionId + requestId，省略时由服务端生成")
     private String requestId;
-    /** 用户问题，必填。 */
-    @Schema(description = "用户问题，必填", requiredMode = Schema.RequiredMode.REQUIRED)
+    @Schema(description = "用户问题；input.biz_params 至少包含一个键时可省略，值允许为空")
     private String question;
+
+    public boolean hasVariables() {
+        return input != null && input.bizParams() != null && !input.bizParams().isEmpty();
+    }
+
+    @Schema(description = "本轮可选输入，沿用百炼 input.biz_params；问题仍由顶层 question 传入",
+            example = "{\"biz_params\":{\"kp_list\":[\"函数\",\"极限\"]}}")
+    private TextbookChatInput input;
+
+    public record TextbookChatInput(
+            @JsonProperty("biz_params")
+            @Schema(description = "应用提示词变量，如 ${kp_list}。字符串原样插入，其他值转 JSON，缺失或 null 替换为空串，不跨轮继承")
+            Map<String, Object> bizParams) { }
+
     /** 目标知识库 ID；网页问答可不传，由应用绑定的知识库决定，调试接口仍必填。 */
     @Schema(description = "目标知识库 ID；网页问答可不传，由应用绑定的知识库决定，调试接口仍必填")
     private String knowledgeId;

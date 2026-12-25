@@ -4,6 +4,8 @@ import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONObject;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
+import dev.langchain4j.data.message.SystemMessage;
+import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.output.TokenUsage;
 import dev.langchain4j.service.TokenStream;
@@ -111,7 +113,7 @@ class TextbookChatPersistenceTest {
     }
 
     private void startWithModel() throws Exception {
-        when(sessions.begin(nullable(String.class), anyString(), anyString(), anyString(), anyString(), anyString())).thenReturn(turn);
+        when(sessions.beginDebug(any())).thenReturn(turn);
         when(resolver.resolve("101")).thenReturn(new TextbookAgentResolver.ResolvedAgent("101", "model", "", null, null, null, "8772098305053106177"));
         when(classifier.classify(anyString(), anyString(), any())).thenAnswer(call -> {
             call.<Consumer<TokenUsage>>getArgument(2).accept(new TokenUsage(11, 3));
@@ -136,6 +138,14 @@ class TextbookChatPersistenceTest {
     }
 
     private String ask(String path) throws Exception {
+        return ask(path, "");
+    }
+
+    private String ask(String path, String extraFields) throws Exception {
+        return submit(path, ",\"question\":\"继续解释\"" + extraFields);
+    }
+
+    private String submit(String path, String extraFields) throws Exception {
         var request = post(path);
         if (path.endsWith("/chat")) {
             request.header("Authorization", "Bearer " + study().sign(signer));
@@ -144,10 +154,60 @@ class TextbookChatPersistenceTest {
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("""
                         {"sessionId":"session-a","userId":"business-u","requestId":"request-a",
-                         "appId":"101","knowledgeId":"202","question":"继续解释",
-                         "history":[{"role":"user","content":"伪造历史"}]}
-                        """)).andReturn();
+                         "appId":"101","knowledgeId":"202",
+                         "history":[{"role":"user","content":"伪造历史"}]%s}
+                        """.formatted(extraFields))).andReturn();
         return mvc.perform(asyncDispatch(initial)).andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/airag/textbook/chat", "/airag/textbook/chat/complete"})
+    void rendersOnlyAppPromptForCurrentTurn(String path) throws Exception {
+        startWithModel();
+        when(sessions.beginAuthenticated(any())).thenReturn(turn);
+        String template = "重点${kp_list}：${note}/${note}/${missing}/${empty}/${meta}";
+        app.setPrompt(template);
+        when(resolver.resolve("101")).thenReturn(new TextbookAgentResolver.ResolvedAgent("101", "model", template, null, null, null));
+        when(sessions.context(turn)).thenReturn(List.of(new TextbookAskParams.HistoryMessage("user", "${note}"),
+                new TextbookAskParams.HistoryMessage("assistant", "上一轮")));
+        ask(path, """
+                ,"input":{"biz_params":{"kp_list":["函数","极限"],"note":"$1\\\\${kp_list}",
+                "empty":null,"meta":{"n":0},"unused":"不应追加"}}
+                """);
+        verify(ai).chat(eq("model"), argThat((List<ChatMessage> messages) -> messages.size() == 5
+                && messages.get(0).equals(SystemMessage.from("重点[\"函数\",\"极限\"]：$1\\${kp_list}/$1\\${kp_list}///{\"n\":0}"))
+                && messages.get(1).equals(SystemMessage.from(TextbookPromptBuilder.TOOL_SYSTEM_PROMPT))
+                && messages.get(2).equals(UserMessage.from("${note}"))), any(AIChatParams.class));
+        assertEquals("重点：////", TextbookPromptBuilder.renderAppPrompt(template, null));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/airag/textbook/chat", "/airag/textbook/chat/complete"})
+    void acceptsVariablesWithoutQuestion(String path) throws Exception {
+        startWithModel();
+        when(sessions.beginAuthenticated(any())).thenReturn(turn);
+        String template = "生成选择题：${kp_list}";
+        app.setPrompt(template);
+        when(resolver.resolve("101")).thenReturn(new TextbookAgentResolver.ResolvedAgent("101", "model", template, null, null, null));
+        String body = submit(path, ",\"input\":{\"biz_params\":{\"kp_list\":\"A320\"}}");
+        assertTrue(body.contains("event:done"));
+        assertFalse(body.contains("event:intent"));
+        verifyNoInteractions(classifier);
+        verify(ai).chat(eq("model"), eq(List.<ChatMessage>of(SystemMessage.from("生成选择题：A320"),
+                SystemMessage.from(TextbookPromptBuilder.TOOL_SYSTEM_PROMPT), UserMessage.from(""))), any(AIChatParams.class));
+        verify(sessions).finish(eq(turn), eq("最终答案"), argThat(data -> Boolean.TRUE.equals(data.get("usageComplete"))
+                && Integer.valueOf(47).equals(data.get("totalTokens"))), isNull());
+    }
+
+    @Test
+    void acceptsNullValueButRejectsEmptyMapBeforeOpeningSession() throws Exception {
+        String path = "/airag/textbook/chat/complete";
+        assertTrue(submit(path, "").contains("40001"));
+        assertTrue(submit(path, ",\"question\":\"  \",\"input\":{\"biz_params\":{}}").contains("40001"));
+        verifyNoInteractions(sessions, ai, classifier);
+        startWithModel();
+        assertTrue(submit(path, ",\"question\":\"  \",\"input\":{\"biz_params\":{\"other\":null}}").contains("event:done"));
+        verify(sessions).beginDebug(argThat(p -> p.getQuestion().isEmpty() && p.hasVariables()));
     }
 
     @Test
@@ -284,7 +344,7 @@ class TextbookChatPersistenceTest {
                 "failed".equals(status) ? "生成失败" : null, Map.of("category", "GENERAL"),
                 List.of(Map.of("toolName", "searchContent", "hits", List.of(Map.of("importId", "i", "chunkId", "c")))), new Date());
         var repeated = new TextbookSessionService.StartedTurn(turn.session(), turn.turnId(), 2, turn.deadlineMillis(), replay);
-        when(sessions.begin(anyString(), anyString(), anyString(), anyString(), anyString(), anyString())).thenReturn(repeated);
+        when(sessions.beginDebug(any())).thenReturn(repeated);
         when(sessions.beginAuthenticated(any())).thenReturn(repeated);
         String full = ask();
         String simple = ask("/airag/textbook/chat");
@@ -344,7 +404,9 @@ class TextbookChatPersistenceTest {
         assertEquals(1, event.getIntValue("turnIndex"));
         assertTrue(body.contains("event:done"));
         assertTrue(body.contains("\"persist\":\"saved\""));
-        verify(sessions).begin(eq(sessionId), eq("business-u"), eq("101"), eq("202"), eq("request-a"), eq("首次提问"));
+        verify(sessions).beginDebug(argThat(p -> java.util.Objects.equals(sessionId, p.getSessionId())
+                && "business-u".equals(p.getUserId()) && "101".equals(p.getAppId()) && "202".equals(p.getKnowledgeId())
+                && "request-a".equals(p.getRequestId()) && "首次提问".equals(p.getQuestion())));
         verify(sessions).finish(eq(turn), eq("最终答案"), anyMap(), isNull());
     }
 
@@ -361,7 +423,7 @@ class TextbookChatPersistenceTest {
 
     @Test
     void knowledgeChangeReturnsActionableErrorWithoutModelInvocation() throws Exception {
-        when(sessions.begin(anyString(), anyString(), anyString(), anyString(), anyString(), anyString()))
+        when(sessions.beginDebug(any()))
                 .thenThrow(new TextbookSessionException(40901, "知识库已变更，请使用新的会话 ID"));
         String body = ask();
         assertTrue(body.contains("40901"));
@@ -373,7 +435,7 @@ class TextbookChatPersistenceTest {
     void repeatedCompletedRequestReplaysWithoutCallingModel() throws Exception {
         var replay = new TextbookSessionService.TurnView("request-a", 2, "继续解释", "已保存的答案", "completed", null, null, List.of(), new Date());
         var repeated = new TextbookSessionService.StartedTurn(turn.session(), turn.turnId(), 2, turn.deadlineMillis(), replay);
-        when(sessions.begin(anyString(), anyString(), anyString(), anyString(), anyString(), anyString())).thenReturn(repeated);
+        when(sessions.beginDebug(any())).thenReturn(repeated);
         String body = ask();
         assertTrue(body.contains("已保存的答案"));
         assertTrue(body.contains("\"replayed\":true"));

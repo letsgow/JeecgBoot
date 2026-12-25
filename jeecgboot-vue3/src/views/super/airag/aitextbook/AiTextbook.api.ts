@@ -401,15 +401,18 @@ export const deleteApp = (params, handleSuccess) => {
  * done / error 中 persist=saved 表示终态已保存；只有 done.status=ok 表示生成成功。
  * error 兼容纯文本或 { code, message, persist, answer }；done/error.answer 是最终正文。
  *
- * @param params { sessionId?, userId, appId, knowledgeId, question, requestId }
+ * @param params { sessionId?, userId, appId, knowledgeId, question, requestId, input? }
  */
 export const textbookChat = (params: {
   sessionId?: string | null;
   userId: string;
   appId: string;
   knowledgeId: string;
-  question: string;
+  /** input.biz_params 有键时允许省略。 */
+  question?: string;
   requestId: string;
+  /** 仅本轮生效，例如 input: { biz_params: { kp_list: ['函数', '极限'] } } */
+  input?: { biz_params?: Record<string, unknown> };
 }) => {
   return defHttp.post(
     {

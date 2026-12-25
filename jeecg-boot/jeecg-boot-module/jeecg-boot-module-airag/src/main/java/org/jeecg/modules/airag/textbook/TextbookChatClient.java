@@ -81,7 +81,8 @@ public final class TextbookChatClient {
         }
         messages.add(SystemMessage.from(TextbookPromptBuilder.TOOL_SYSTEM_PROMPT));
         messages.addAll(contextMessages(history));
-        messages.add(UserMessage.from(TextbookPromptBuilder.buildToolUserMessage(question, intent)));
+        // LLMHandler 要求末条为用户消息。仅传变量时不生成问题标题、路由提示或任务句。
+        messages.add(UserMessage.from("".equals(question) ? "" : TextbookPromptBuilder.buildToolUserMessage(question, intent)));
         return messages;
     }
 

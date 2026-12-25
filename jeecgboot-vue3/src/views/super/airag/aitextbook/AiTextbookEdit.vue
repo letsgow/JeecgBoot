@@ -49,7 +49,12 @@
               <div class="item-title">提示词</div>
             </template>
             <a-textarea :rows="5" v-model:value="formState.prompt" aria-label="提示词" placeholder="描述回答风格与关注点，例如：先解释概念，再引用教材中的例子。" />
-            <details class="item-tip"><summary>提示词如何生效？</summary>此处只需描述业务风格与关注点。系统同时要求模型依据检索到的教材作答，不把图谱推断当作原文，依据不足时明确说明。</details>
+            <div class="item-tip">用 <code>${kp_list}</code> 引用本轮变量，未传或为 null 时替换为空文本。</div>
+            <details class="item-tip">
+              <summary>提示词如何生效？</summary>
+              在问答请求中传入 <code>"input": { "biz_params": { "kp_list": ["函数", "极限"] } }</code>。字符串原样插入，数组和对象转为 JSON。
+              变量由客户端提供，仅用于补充上下文。系统同时要求模型依据检索到的教材作答，不把图谱推断当作原文，依据不足时明确说明。
+            </details>
           </a-form-item>
 
           <a-form-item :labelCol="labelCol" :wrapperCol="wrapperCol">
@@ -83,7 +88,7 @@
 
       <!-- 右：调试 -->
       <div class="edit-right">
-        <AiTextbookDebugPanel :app-id="appId" :knowledge-id="knowledgeIds" />
+        <AiTextbookDebugPanel :app-id="appId" :knowledge-id="knowledgeIds" :prompt="formState.prompt || ''" />
       </div>
     </div>
 

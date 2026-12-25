@@ -1,8 +1,13 @@
 package org.jeecg.modules.airag.textbook;
 
+import com.alibaba.fastjson.JSON;
+import com.alibaba.fastjson.serializer.SerializerFeature;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * 把教材检索结果组装成对话模型的上下文。
@@ -11,6 +16,20 @@ import java.util.Map;
  * 图谱推断不等于教材原文，检索不足时明确说明。</p>
  */
 public final class TextbookPromptBuilder {
+    private static final Pattern VARIABLE = Pattern.compile("\\$\\{([\\p{L}_][\\p{L}0-9_]*)}");
+
+    /** 只扫描应用模板一次，不把客户端值作为表达式或新的占位符求值。 */
+    static String renderAppPrompt(String template, TextbookAskParams.TextbookChatInput input) {
+        if (template == null || !template.contains("${")) return template;
+        Map<String, Object> values = input == null ? null : input.bizParams();
+        return VARIABLE.matcher(template).replaceAll(match -> {
+            Object value = values == null ? null : values.get(match.group(1));
+            if (value == null) return "";
+            String text = value instanceof String s ? s : JSON.toJSONString(value, SerializerFeature.WriteMapNullValue);
+            return Matcher.quoteReplacement(text);
+        });
+    }
+
     /** 单条分片注入上限，避免上下文过长。 */
     static final int MAX_CHUNK_CHARS = 1200;
     /** 注入分片条数上限。 */

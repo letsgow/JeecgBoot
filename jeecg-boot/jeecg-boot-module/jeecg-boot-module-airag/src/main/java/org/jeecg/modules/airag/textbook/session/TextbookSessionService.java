@@ -81,6 +81,7 @@ public class TextbookSessionService {
 
     /** 表示「不限制轮次序号上限」，仅用于收尾后刷新快照。 */
     private static final int NO_TURN_UPPER_BOUND = Integer.MAX_VALUE;
+    private static final String VARIABLES_ONLY = "仅使用提示词变量";
 
     private final AiragTextbookSessionMapper sessionMapper;
     private final AiragTextbookMessageMapper messageMapper;
@@ -202,28 +203,34 @@ public class TextbookSessionService {
      */
     public StartedTurn begin(String sessionId, String userId, String appId, String knowledgeId,
                              String requestId, String question) {
-        return begin(sessionId, userId, appId, knowledgeId, requestId, question, false);
+        return begin(sessionId, userId, appId, knowledgeId, requestId, question, false, false);
+    }
+
+    public StartedTurn beginDebug(TextbookAskParams params) {
+        return begin(params.getSessionId(), params.getUserId(), params.getAppId(), params.getKnowledgeId(),
+                params.getRequestId(), params.getQuestion(), false, params.hasVariables());
     }
 
     public StartedTurn beginAuthenticated(TextbookAskParams params) {
         if (isBlank(params.getUserId())) throw notFound();
         return begin(params.getSessionId(), params.getUserId(), params.getAppId(), params.getKnowledgeId(),
-                params.getRequestId(), params.getQuestion(), true);
+                params.getRequestId(), params.getQuestion(), true, params.hasVariables());
     }
 
     private StartedTurn begin(String sessionId, String userId, String appId, String knowledgeId,
-                              String requestId, String question, boolean strictOwner) {
+                              String requestId, String question, boolean strictOwner, boolean hasVariables) {
         boolean createSession = isBlank(sessionId);
         String resolvedSessionId = createSession ? IdWorker.getIdStr() : requireBusinessId(sessionId, "sessionId");
         String ownerId = normalizeUserId(userId);
         String resolvedAppId = requireDecimalId(appId, "appId", true);
         String resolvedKnowledgeId = requireDecimalId(knowledgeId, "knowledgeId", true);
         String resolvedRequestId = isBlank(requestId) ? IdWorker.getIdStr() : requireBusinessId(requestId, "requestId");
-        if (isBlank(question)) {
+        if (isBlank(question) && !hasVariables) {
             throw badRequest("问题不能为空");
         }
+        String content = isBlank(question) ? "" : question;
         return transactionTemplate.execute(status -> beginInTransaction(resolvedSessionId, ownerId,
-                resolvedAppId, resolvedKnowledgeId, resolvedRequestId, question, createSession, strictOwner));
+                resolvedAppId, resolvedKnowledgeId, resolvedRequestId, content, createSession, strictOwner));
     }
 
     /**
@@ -385,7 +392,8 @@ public class TextbookSessionService {
         if (turnCountOf(session) >= (Integer.MAX_VALUE / 2) - 1) throw badRequest("会话轮次过多，请使用新的会话 ID");
 
         int turnIndex = turnCountOf(session) + 1;
-        String title = isBlank(session.getTitle()) ? truncate(question, TITLE_MAX_LENGTH) : session.getTitle();
+        String title = session.getTitle();
+        if (isBlank(title)) title = question.isEmpty() ? VARIABLES_ONLY : truncate(question, TITLE_MAX_LENGTH);
         Date now = new Date();
         AiragTextbookMessage questionRow = new AiragTextbookMessage()
                 .setSessionId(sessionId).setTurnId(requestId).setTurnIndex(turnIndex).setSeq(turnIndex * 2 - 1)
@@ -511,10 +519,13 @@ public class TextbookSessionService {
         for (AiragTextbookMessage question : questions) {
             AiragTextbookMessage answer = answersByTurn.get(indexOf(question));
             // 没有回答的进行中轮次、或状态不是 completed 的失败轮次，都不进上下文
-            if (answer == null || isBlank(question.getContent()) || isBlank(answer.getContent())) {
+            if (answer == null || question.getContent() == null || isBlank(answer.getContent())) {
                 continue;
             }
-            newestFirst.add(new QuestionAnswer(question.getContent(), answer.getContent()));
+            // 续聊保留上一轮回答，历史用标记配对，不重用上一轮变量。
+            String text = question.getContent().isEmpty() ? VARIABLES_ONLY : question.getContent();
+            if (text.isBlank()) continue;
+            newestFirst.add(new QuestionAnswer(text, answer.getContent()));
             if (newestFirst.size() == CONTEXT_TURNS) {
                 break;
             }

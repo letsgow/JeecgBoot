@@ -106,9 +106,7 @@ public class TextbookChatService {
         StartedTurn turn;
         try {
             validateParams(params);
-            turn = portal ? sessionService.beginAuthenticated(params)
-                    : sessionService.begin(params.getSessionId(), params.getUserId(), params.getAppId(),
-                    params.getKnowledgeId(), params.getRequestId(), params.getQuestion());
+            turn = portal ? sessionService.beginAuthenticated(params) : sessionService.beginDebug(params);
         } catch (TextbookSessionException e) {
             return buildErrorEmitter(Map.of("code", e.getCode(), "message", e.getMessage()));
         } catch (JeecgBootException e) {
@@ -146,9 +144,15 @@ public class TextbookChatService {
             TextbookImportService service = openImportService(params.getKnowledgeId());
             if (!stream.attach(service)) return;
             // 1. 仅以本轮问题做语义分类；上下文依赖标记随 intent 传递，暂不用于控制任何行为。
-            Map<String, Object> intent = intentClassifier.classify(agent.modelId(), params.getQuestion(), stream::intentUsage);
-            if (!stream.active()) return;
-            stream.intent(intent);
+            Map<String, Object> intent = null;
+            if (params.getQuestion().isEmpty()) {
+                // 未调用分类模型，分类用量确认为零，而非统计缺失。
+                stream.intentUsage(new TokenUsage(0, 0));
+            } else {
+                intent = intentClassifier.classify(agent.modelId(), params.getQuestion(), stream::intentUsage);
+                if (!stream.active()) return;
+                stream.intent(intent);
+            }
 
             // 2. 把检索能力作为工具交给模型，由模型自行决定检索什么、检索几次。
             TextbookLlmTrace trace = TextbookLlmTrace.create(environment);
@@ -162,8 +166,9 @@ public class TextbookChatService {
                         if (trace != null) trace.toolCall(request.name(), request.arguments(), result);
                         return result;
                     }));
+            String appPrompt = TextbookPromptBuilder.renderAppPrompt(agent.prompt(), params.getInput());
             List<ChatMessage> messages = TextbookChatClient.buildToolMessages(
-                    params.getQuestion(), intent, agent.prompt(), sessionService.context(stream.turn));
+                    params.getQuestion(), intent, appPrompt, sessionService.context(stream.turn));
             if (trace != null) {
                 trace.begin(stream.turn.session().sessionId(), stream.turn.turnId(), stream.turn.turnIndex(),
                         agent.modelId(), params.getQuestion(), JSON.toJSONString(intent));
@@ -645,7 +650,8 @@ public class TextbookChatService {
     private void validateParams(TextbookAskParams params) {
         if (params == null) throw new JeecgBootException("参数不能为空");
         if (params.getQuestion() == null || params.getQuestion().isBlank()) {
-            throw new JeecgBootException("问题不能为空");
+            if (!params.hasVariables()) throw new JeecgBootException("请输入问题或提供至少一个提示词变量");
+            params.setQuestion("");
         }
         if (params.getKnowledgeId() == null || !params.getKnowledgeId().matches("[0-9]{1,32}")) {
             throw new JeecgBootException("知识库 ID 必须是原始十进制字符串");
