@@ -1,5 +1,7 @@
 package org.jeecg.modules.airag.app.service.impl;
 
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+
 import com.alibaba.fastjson.JSONObject;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
@@ -97,6 +99,18 @@ class AiragChatCompletionTest {
     @AfterEach
     void cleanup() {
         RequestContextHolder.resetRequestAttributes();
+    }
+
+    @Test
+    void shouldCloseStreamOnceWhenRetrievalInitializationFails() throws Exception {
+        when(ai.chat(eq("model-1"), anyList(), any())).thenThrow(new RuntimeException("must be owner of table embeddings_1024"));
+        try (var streams = org.mockito.Mockito.mockConstruction(SseEmitter.class)) {
+            var emitter = service.send(params);
+            verify(ai).chat(eq("model-1"), anyList(), any());
+            verify(emitter).send(any(SseEmitter.SseEventBuilder.class));
+            verify(emitter).complete();
+            verify(emitter, never()).completeWithError(any());
+        }
     }
 
     @Test

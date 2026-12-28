@@ -7,6 +7,7 @@ import dev.langchain4j.model.embedding.EmbeddingModel;
 import dev.langchain4j.model.output.Response;
 import dev.langchain4j.rag.query.Query;
 import dev.langchain4j.store.embedding.*;
+import dev.langchain4j.store.embedding.pgvector.PgVectorEmbeddingStore;
 import org.jeecg.ai.factory.AiModelFactory;
 import org.jeecg.ai.factory.AiModelOptions;
 import org.jeecg.modules.airag.app.entity.AiragApp;
@@ -61,15 +62,19 @@ class EmbeddingHistoryCaptureTest {
         var model = new AiragModel(); model.setId("history-test-model"); model.setModelType("EMBED"); model.setActivateFlag(1);
         when(models.getByIdIgnoreTenant("history-test-model")).thenReturn(model);
         var embedding = mock(EmbeddingModel.class);
+        when(embedding.dimension()).thenReturn(1024);
+        when(config.getTable()).thenReturn("embeddings");
         when(embedding.embed(anyString())).thenReturn(Response.from(Embedding.from(new float[]{1, 0, 0})));
-        EmbeddingStore<TextSegment> store = mock(EmbeddingStore.class);
+        var store = mock(PgVectorEmbeddingStore.class);
         var segment = TextSegment.from("报考条件正文", Metadata.from(Map.of("docId", "doc", "docName", "章程", "index", "4")));
         when(store.search(any())).thenReturn(new EmbeddingSearchResult<>(List.of(new EmbeddingMatch<>(0.72, "vector", null, segment))));
         Map<String, EmbeddingStore<TextSegment>> cache = (Map<String, EmbeddingStore<TextSegment>>) ReflectionTestUtils.getField(EmbeddingHandler.class, "EMBED_STORE_CACHE");
         String cacheKey = model.getId() + config.getHost() + config.getPort() + config.getDatabase();
         assertFalse(cache.containsKey(cacheKey));
-        cache.put(cacheKey, store);
-        try (var factory = mockStatic(AiModelFactory.class)) {
+        try (var factory = mockStatic(AiModelFactory.class); var pg = mockStatic(PgVectorEmbeddingStore.class)) {
+            var builder = mock(PgVectorEmbeddingStore.PgVectorEmbeddingStoreBuilder.class, RETURNS_SELF);
+            pg.when(PgVectorEmbeddingStore::builder).thenReturn(builder);
+            when(builder.build()).thenReturn(store);
             factory.when(() -> AiModelFactory.createEmbeddingModel(any(AiModelOptions.class))).thenReturn(embedding);
             if (path.equals("router")) {
                 var router = handler.getQueryRouter(List.of("knowledge"), 4, 0.65);
@@ -81,6 +86,9 @@ class EmbeddingHistoryCaptureTest {
                 var result = handler.searchEmbedding("knowledge", "改写后报考条件", 4, 0.65);
                 assertEquals(0.72, result.get(0).get("score"));
             }
+            verify(builder).table("embeddings_1024");
+            verify(builder).useIndex(false);
+            verify(builder).build();
             recorder.finish("request", "SUCCESS", "回答", null);
             var recorded = ArgumentCaptor.forClass(ChatHistoryPayload.class); verify(queue).publish(recorded.capture());
             var retrieval = recorded.getValue().getRetrievals().get(0);

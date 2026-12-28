@@ -739,13 +739,9 @@ public class EmbeddingHandler implements IEmbeddingHandler {
                 .table(tableName)
                 // Embedding dimension
                 // Required: Must match the embedding model’s output dimension
-                .dimension(embeddingModel.dimension())
-                // Indexing and performance options
-                // Enable IVFFlat index
-                .useIndex(true)
-                // Number of lists
-                // for IVFFlat index
-                .indexListSize(100)
+                .dimension(dimension)
+                // 已有表可能由其他角色持有，索引由表所有者维护，业务请求不执行 CREATE INDEX。
+                .useIndex(false)
                 // Table creation options
                 // Automatically create the table if it doesn’t exist
                 .createTable(true)

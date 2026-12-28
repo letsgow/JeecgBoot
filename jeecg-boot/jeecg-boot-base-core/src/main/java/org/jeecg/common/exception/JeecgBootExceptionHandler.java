@@ -3,7 +3,9 @@ package org.jeecg.common.exception;
 import cn.hutool.core.util.ObjectUtil;
 import jakarta.annotation.Resource;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.apache.shiro.SecurityUtils;
 import org.apache.shiro.authz.AuthorizationException;
@@ -24,6 +26,7 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.redis.connection.PoolException;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.util.CollectionUtils;
 import org.springframework.validation.ObjectError;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
@@ -137,6 +140,16 @@ public class JeecgBootExceptionHandler {
 	}
 
 	@ExceptionHandler(Exception.class)
+	public Result<?> handleMvcException(Exception e, HttpServletResponse response) {
+		Result<?> result = handleException(e);
+		// SSE 已经输出时只保留异常日志，避免异步错误派发再次向事件流写入 JSON。
+		String type = StringUtils.substringBefore(response.getContentType(), ";");
+		if (response.isCommitted() && MediaType.TEXT_EVENT_STREAM_VALUE.equalsIgnoreCase(StringUtils.trim(type))) {
+			return null;
+		}
+		return result;
+	}
+
 	public Result<?> handleException(Exception e){
 		log.error(e.getMessage(), e);
 		// 代码逻辑说明: 处理Sentinel限流自定义异常
