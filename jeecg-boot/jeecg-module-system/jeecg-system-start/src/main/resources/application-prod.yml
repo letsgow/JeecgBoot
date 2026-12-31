@@ -202,11 +202,11 @@ jeecg:
     # AI流程敏感节点(stdio=命令行节点, sql=SQL节点, code=代码节点/脚本执行,高危存在RCE风险默认禁用)
     allow-sensitive-nodes: sql,stdio,code
     embed-store:
-      host: pgm-wz9f41sh9gtz7a0v7o.pg.rds.aliyuncs.com
+      host: pgm-2vc8396rw4usrp32bo.pgsql.cn-chengdu.rds.aliyuncs.com
       port: 5432
       database: jeecg_pgvector
-      user: jeecg_pg
-      password: A!wj7dARJHLn_s+
+      user: fanmei_super
+      password: tfLCuE$3N7D7VQ2$
       table: embeddings
     # Brave Search 联网检索（AI Agent 工具）
     brave-search:
